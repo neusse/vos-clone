@@ -1,4 +1,5 @@
 #include "hal/hal.h"
+#include "core/vos_bt_mouse.h"
 #include "picocalc_pins.h"
 #include "pico/stdlib.h"
 
@@ -41,9 +42,11 @@ static uint32_t s_last_kbd_poll_ms = 0;
 static bool s_kbd_drain_active = false;
 static uint16_t s_last_raw_key = 0;
 
-/* Pending synthetic event (e.g., mouse-up after virtual click) */
+/* Pending synthetic event (e.g., mouse-up after virtual click or BT button edge) */
 static bool s_has_pending_evt = false;
 static vos_event_t s_pending_evt;
+static uint8_t s_bt_prev_buttons = 0;
+static bool s_bt_was_connected = false;
 
 static uint16_t map_picocalc_key(uint8_t code) {
     switch (code) {
@@ -85,6 +88,9 @@ bool hal_init(void) {
     picocalc_read_battery(&s_bat_pct, &s_bat_chg);
     s_last_bat_ms = hal_millis();
 
+    /* Initialize CYW43439 + BTstack dual-mode HID Mouse Host */
+    vos_bt_mouse_init();
+
     printf("V OS boot OK: PSRAM=%u bytes, bat=%d%%\n", (unsigned)psram_sz, s_bat_pct);
 
     /* Startup chime */
@@ -125,6 +131,55 @@ bool hal_poll_event(vos_event_t *evt) {
         *evt = s_pending_evt;
         s_has_pending_evt = false;
         return true;
+    }
+
+    /* Auto-switch keyboard to Key Mode when a physical BT mouse connects */
+    bool bt_conn = (vos_bt_mouse_state() == VOS_BT_CONNECTED);
+    if (bt_conn && !s_bt_was_connected) {
+        s_cursor_mode = false;
+        picocalc_audio_beep(1318, 30);
+    }
+    s_bt_was_connected = bt_conn;
+
+    /* Drain Bluetooth HID mouse movement & button edges */
+    int16_t bdx = 0, bdy = 0;
+    int8_t bwheel = 0;
+    uint8_t bbtns = 0;
+    if (vos_bt_mouse_poll_delta(&bdx, &bdy, &bwheel, &bbtns)) {
+        (void)bwheel;
+        if (bdx != 0 || bdy != 0) {
+            int nx = (int)s_ptr_x + (int)bdx;
+            int ny = (int)s_ptr_y + (int)bdy;
+            if (nx < 0) nx = 0;
+            if (nx >= VOS_SCREEN_W) nx = VOS_SCREEN_W - 1;
+            if (ny < 0) ny = 0;
+            if (ny >= VOS_SCREEN_H) ny = VOS_SCREEN_H - 1;
+            s_ptr_x = (int16_t)nx;
+            s_ptr_y = (int16_t)ny;
+        }
+
+        uint8_t changed = (uint8_t)(bbtns ^ s_bt_prev_buttons);
+        s_bt_prev_buttons = bbtns;
+        if (changed) {
+            uint8_t btn_num = (changed & 0x01u) ? 1 : ((changed & 0x02u) ? 2 : 3);
+            uint8_t bit = (uint8_t)(1u << (btn_num - 1));
+            memset(evt, 0, sizeof(*evt));
+            evt->type = (bbtns & bit) ? VOS_EVT_MOUSE_DOWN : VOS_EVT_MOUSE_UP;
+            evt->x = s_ptr_x;
+            evt->y = s_ptr_y;
+            evt->button = btn_num;
+            evt->mods = s_mods;
+            return true;
+        }
+        if (bdx != 0 || bdy != 0) {
+            memset(evt, 0, sizeof(*evt));
+            evt->type = VOS_EVT_MOUSE_MOVE;
+            evt->x = s_ptr_x;
+            evt->y = s_ptr_y;
+            evt->button = (bbtns & 0x01u) ? 1 : 0;
+            evt->mods = s_mods;
+            return true;
+        }
     }
 
     /* Pace I2C1 polls to 50 ms (matching KEYBOARD_POLL_MS in working southbridge driver)

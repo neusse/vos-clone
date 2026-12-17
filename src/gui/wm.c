@@ -1,5 +1,6 @@
 #include "gui/wm.h"
 #include "gui/gfx.h"
+#include "core/vos_bt_mouse.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -313,6 +314,13 @@ bool wm_handle_event(const vos_event_t *evt) {
                 hal_beep(920, 15);
                 return true;
             }
+            /* BT badge click opens Settings -> BT Mouse */
+            if (px >= VOS_SCREEN_W - 124 && px < VOS_SCREEN_W - 104) {
+                extern void app_settings_open_bt_tab(void);
+                app_settings_open_bt_tab();
+                wm_open_app("settings");
+                return true;
+            }
             /* Cursor/Key mode badge click toggles virtual cursor mode */
             if (px >= VOS_SCREEN_W - 102 && px < VOS_SCREEN_W - 72) {
                 bool cm = false;
@@ -326,7 +334,7 @@ bool wm_handle_event(const vos_event_t *evt) {
             for (int i = 0; i < s_win_count; i++) {
                 int slot = s_win_order[i];
                 int16_t bw = 56;
-                if (tx + bw > VOS_SCREEN_W - 106) break;
+                if (tx + bw > VOS_SCREEN_W - 128) break;
                 if (px >= tx && px < tx + bw) {
                     bring_to_front_slot(slot);
                     s_apps_menu_open = false;
@@ -509,14 +517,20 @@ static void draw_taskbar(void) {
         vos_window_t *w = &s_windows[slot];
         bool focused = (i == s_win_count - 1);
         int16_t bw = 54;
-        if (tx + bw > VOS_SCREEN_W - 106) break;
+        if (tx + bw > VOS_SCREEN_W - 128) break;
         char short_t[7];
         snprintf(short_t, sizeof(short_t), "%.6s", w->title);
         gfx_button(tx, (int16_t)(ty + 2), bw, VOS_TASKBAR_H - 4, short_t, &s_theme, focused, false);
         tx = (int16_t)(tx + bw + 2);
     }
 
-    /* Status tray: [CUR/KEY] [BAT%] [MM:SS] */
+    /* Status tray: [BT] [CUR/KEY] [BAT%] [MM:SS] */
+    vos_bt_state_t bts = vos_bt_mouse_state();
+    bool bt_on = (bts == VOS_BT_CONNECTED);
+    gfx_panel_sunken(VOS_SCREEN_W - 124, (int16_t)(ty + 3), 20, VOS_TASKBAR_H - 6, &s_theme,
+                     bt_on ? s_theme.accent : s_theme.panel_bg);
+    gfx_text_centered(VOS_SCREEN_W - 124, (int16_t)(ty + 3), 20, VOS_TASKBAR_H - 6,
+                      "BT", bt_on ? s_theme.title_text : s_theme.text_dim);
     bool cursor_mode = false;
     hal_get_pointer(NULL, NULL, &cursor_mode);
     gfx_panel_sunken(VOS_SCREEN_W - 102, (int16_t)(ty + 3), 28, VOS_TASKBAR_H - 6, &s_theme,
