@@ -90,7 +90,7 @@ static void files_go_up(files_state_t *fs) {
 static void files_activate_selected(files_state_t *fs) {
     if (!vos_fs_is_mounted() || fs->count == 0) return;
     vos_fs_dirent_t *e = &fs->entries[fs->selected];
-    char target[VOS_FS_MAX_PATH];
+    char target[520];
     files_join_path(fs->cwd, e->name, target, sizeof(target));
 
     if (e->is_dir) {
@@ -100,15 +100,21 @@ static void files_activate_selected(files_state_t *fs) {
         files_refresh(fs);
         hal_beep(980, 15);
     } else {
-        app_notepad_open_file(target);
-        wm_open_app("notepad");
+        size_t nlen = strlen(e->name);
+        if (nlen >= 3 && strcmp(e->name + nlen - 3, ".vs") == 0) {
+            app_vscript_open_file(target, true);
+            wm_open_app("vscript");
+        } else {
+            app_notepad_open_file(target);
+            wm_open_app("notepad");
+        }
     }
 }
 
 static void files_delete_selected(files_state_t *fs) {
     if (!vos_fs_is_mounted() || fs->count == 0) return;
     vos_fs_dirent_t *e = &fs->entries[fs->selected];
-    char target[VOS_FS_MAX_PATH];
+    char target[520];
     files_join_path(fs->cwd, e->name, target, sizeof(target));
     if (vos_fs_remove(target) == VOS_FS_OK) {
         hal_beep(520, 20);

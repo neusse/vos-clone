@@ -14,10 +14,19 @@ if(VOS_TARGET_TESTS)
         src/core/vos_config.c
         src/hal/sim_sdl2/hal_fs_sim.c
     )
-
     target_include_directories(vos_tests PRIVATE src)
     target_compile_definitions(vos_tests PRIVATE VOS_SIM=1 VOS_TESTS=1)
     target_compile_options(vos_tests PRIVATE -Wall -Wextra -Werror -O2)
+
+    add_executable(vos_vscript_tests
+        tests/test_vscript.c
+        src/vscript/vscript_compile.c
+        src/vscript/vscript_vm.c
+    )
+    target_include_directories(vos_vscript_tests PRIVATE src)
+    target_compile_definitions(vos_vscript_tests PRIVATE VOS_SIM=1 VOS_TESTS=1)
+    target_compile_options(vos_vscript_tests PRIVATE -Wall -Wextra -Werror -O2)
+    target_link_libraries(vos_vscript_tests PRIVATE m)
 elseif(VOS_TARGET_SIM)
     project(vos_sim C)
     set(CMAKE_C_STANDARD 11)
@@ -36,10 +45,13 @@ elseif(VOS_TARGET_SIM)
         src/gui/wm.c
         src/apps/app_sysinfo.c
         src/apps/app_files.c
+        src/apps/app_vscript.c
         src/apps/app_calc.c
         src/apps/app_mines.c
         src/apps/app_notepad.c
         src/apps/app_settings.c
+        src/vscript/vscript_compile.c
+        src/vscript/vscript_vm.c
     )
 
     target_include_directories(vos_sim PRIVATE
@@ -86,10 +98,13 @@ else()
         src/gui/wm.c
         src/apps/app_sysinfo.c
         src/apps/app_files.c
+        src/apps/app_vscript.c
         src/apps/app_calc.c
         src/apps/app_mines.c
         src/apps/app_notepad.c
         src/apps/app_settings.c
+        src/vscript/vscript_compile.c
+        src/vscript/vscript_vm.c
         third_party/fatfs/ff.c
         third_party/fatfs/ffunicode.c
     )

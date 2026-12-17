@@ -271,6 +271,15 @@ bool wm_handle_event(const vos_event_t *evt) {
                 int idx = (evt->y - (mr.y + 16)) / 18;
                 if (idx >= 0 && idx < s_app_count) s_apps_menu_sel = idx;
             }
+            return true;
+        }
+        if (s_win_count > 0) {
+            vos_window_t *top = &s_windows[s_win_order[s_win_count - 1]];
+            if (top->app && top->app->on_event) {
+                int16_t cx, cy, cw, ch;
+                get_client_rect(top, &cx, &cy, &cw, &ch);
+                top->app->on_event(top, evt, cx, cy, cw, ch);
+            }
         }
         return true;
     }

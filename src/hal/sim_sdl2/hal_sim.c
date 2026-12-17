@@ -194,6 +194,7 @@ bool hal_poll_event(vos_event_t *evt) {
                 evt->type = VOS_EVT_MOUSE_MOVE;
                 evt->x = s_ptr_x;
                 evt->y = s_ptr_y;
+                evt->button = (se.motion.state & SDL_BUTTON_LMASK) ? 1 : 0;
                 return true;
 
             case SDL_MOUSEBUTTONDOWN:
