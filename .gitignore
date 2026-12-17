@@ -1,5 +1,7 @@
 build-sim/
 build-picocalc/
+build-tests/
+sim-sd/
 .vscode/
 *.uf2
 *.elf

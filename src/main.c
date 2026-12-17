@@ -1,4 +1,6 @@
 #include "hal/hal.h"
+#include "core/vos_fs.h"
+#include "core/vos_config.h"
 #include "gui/wm.h"
 #include "apps/apps.h"
 
@@ -7,8 +9,23 @@ int main(void) {
         return 1;
     }
 
+    /* Initialize Storage Root (MicroSD on PicoCalc, ./sim-sd on Simulator) */
+    vos_fs_init(NULL);
+    if (vos_fs_mount() == VOS_FS_OK) {
+        (void)vos_fs_ensure_layout();
+    }
+
+    vos_config_t cfg;
+    (void)vos_config_load(&cfg);
+
     wm_init();
+    wm_set_theme(cfg.theme_index);
+    hal_set_backlight(cfg.backlight);
+    hal_set_sound_enabled(cfg.sound_enabled);
+    hal_set_cursor_mode(cfg.cursor_mode);
+
     wm_register_app(app_sysinfo_desc());
+    wm_register_app(app_files_desc());
     wm_register_app(app_calc_desc());
     wm_register_app(app_mines_desc());
     wm_register_app(app_notepad_desc());
@@ -21,6 +38,8 @@ int main(void) {
     uint32_t last_frame_ms = 0;
 
     while (running) {
+        vos_fs_poll();
+
         vos_event_t evt;
         while (hal_poll_event(&evt)) {
             if (!wm_handle_event(&evt)) {
@@ -39,6 +58,7 @@ int main(void) {
         }
     }
 
+    vos_fs_unmount();
     hal_shutdown();
     return 0;
 }

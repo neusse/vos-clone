@@ -1,7 +1,27 @@
 #include "apps/apps.h"
+#include "core/vos_config.h"
 #include "gui/gfx.h"
 
 #include <stdio.h>
+
+static char s_save_status[28] = "";
+
+static void persist_current_settings(void) {
+    vos_config_t cfg;
+    (void)vos_config_load(&cfg);
+    cfg.theme_index   = wm_get_theme_index();
+    cfg.backlight     = hal_get_backlight();
+    cfg.sound_enabled = hal_get_sound_enabled();
+    bool cm = false;
+    hal_get_pointer(NULL, NULL, &cm);
+    cfg.cursor_mode   = cm;
+
+    if (vos_config_save(&cfg) == VOS_FS_OK) {
+        snprintf(s_save_status, sizeof(s_save_status), "Saved /System/config.ini");
+    } else {
+        snprintf(s_save_status, sizeof(s_save_status), "RAM only (no SD)");
+    }
+}
 
 static void settings_draw(vos_window_t *win, int16_t cx, int16_t cy, int16_t cw, int16_t ch, const vos_theme_t *th) {
     (void)win; (void)ch;
@@ -33,13 +53,17 @@ static void settings_draw(vos_window_t *win, int16_t cx, int16_t cy, int16_t cw,
     gfx_button((int16_t)(x + 146), y, 54, 20, "Bright", th, false, false);
     y = (int16_t)(y + 28);
 
-    /* Audio toggle */
+    /* Audio & Cursor Mode toggles */
     bool snd = hal_get_sound_enabled();
     gfx_button(x, y, 96, 20, snd ? "Sound: ON" : "Sound: OFF", th, snd, snd);
 
     bool cm = false;
     hal_get_pointer(NULL, NULL, &cm);
     gfx_button((int16_t)(x + 104), y, 96, 20, cm ? "Mode: CUR" : "Mode: KEY", th, cm, false);
+
+    if (s_save_status[0]) {
+        gfx_text(x, (int16_t)(y + 24), s_save_status, th->text_dim);
+    }
 }
 
 static void settings_event(vos_window_t *win, const vos_event_t *evt, int16_t cx, int16_t cy, int16_t cw, int16_t ch) {
@@ -54,6 +78,7 @@ static void settings_event(vos_window_t *win, const vos_event_t *evt, int16_t cx
         vos_rect_t r = { (int16_t)(x + (i % 2) * (bw + 4)), (int16_t)(y + (i / 2) * 24), bw, 20 };
         if (vos_rect_contains(r, evt->x, evt->y)) {
             wm_set_theme(i);
+            persist_current_settings();
             hal_beep(1046, 20);
             return;
         }
@@ -66,6 +91,7 @@ static void settings_event(vos_window_t *win, const vos_event_t *evt, int16_t cx
         int bl = (int)hal_get_backlight() - 32;
         if (bl < 20) bl = 20;
         hal_set_backlight((uint8_t)bl);
+        persist_current_settings();
         hal_beep(660, 15);
         return;
     }
@@ -73,6 +99,7 @@ static void settings_event(vos_window_t *win, const vos_event_t *evt, int16_t cx
         int bl = (int)hal_get_backlight() + 32;
         if (bl > 255) bl = 255;
         hal_set_backlight((uint8_t)bl);
+        persist_current_settings();
         hal_beep(880, 15);
         return;
     }
@@ -83,6 +110,7 @@ static void settings_event(vos_window_t *win, const vos_event_t *evt, int16_t cx
     if (vos_rect_contains(r_snd, evt->x, evt->y)) {
         bool next = !hal_get_sound_enabled();
         hal_set_sound_enabled(next);
+        persist_current_settings();
         if (next) hal_beep(988, 25);
         return;
     }
@@ -90,6 +118,7 @@ static void settings_event(vos_window_t *win, const vos_event_t *evt, int16_t cx
         bool cm = false;
         hal_get_pointer(NULL, NULL, &cm);
         hal_set_cursor_mode(!cm);
+        persist_current_settings();
         hal_beep(784, 18);
     }
 }
@@ -100,7 +129,7 @@ static const vos_app_desc_t s_settings_app = {
     .short_label = "Config",
     .category    = VOS_CAT_SYSTEM,
     .default_w   = 224,
-    .default_h   = 166,
+    .default_h   = 180,
     .on_open     = NULL,
     .on_close    = NULL,
     .on_draw     = settings_draw,

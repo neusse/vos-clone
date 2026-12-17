@@ -4,6 +4,7 @@ V OS work-alike in C for the **ClockworkPi PicoCalc** upgraded with a **Pimoroni
 
 ## Build commands (WSL2 `Ubuntu-22.04`)
 
+- **Host unit tests:** `./build_tests.sh` -> `./build-tests/vos_tests`
 - **Simulator:** `./build_sim.sh` -> `./build-sim/vos_sim`
 - **PicoCalc RP2350 `.uf2`:** `./build_picocalc.sh` -> `build-picocalc/vos_picocalc.uf2`
 

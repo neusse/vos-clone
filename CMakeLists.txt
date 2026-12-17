@@ -1,8 +1,24 @@
 cmake_minimum_required(VERSION 3.13)
 
-option(VOS_TARGET_SIM "Build SDL2 desktop simulator instead of RP2350 PicoCalc firmware" OFF)
+option(VOS_TARGET_SIM   "Build SDL2 desktop simulator instead of RP2350 PicoCalc firmware" OFF)
+option(VOS_TARGET_TESTS "Build host C unit/integration tests" OFF)
 
-if(VOS_TARGET_SIM)
+if(VOS_TARGET_TESTS)
+    project(vos_tests C)
+    set(CMAKE_C_STANDARD 11)
+    set(CMAKE_C_EXTENSIONS ON)
+
+    add_executable(vos_tests
+        tests/test_storage.c
+        src/core/vos_fs_common.c
+        src/core/vos_config.c
+        src/hal/sim_sdl2/hal_fs_sim.c
+    )
+
+    target_include_directories(vos_tests PRIVATE src)
+    target_compile_definitions(vos_tests PRIVATE VOS_SIM=1 VOS_TESTS=1)
+    target_compile_options(vos_tests PRIVATE -Wall -Wextra -Werror -O2)
+elseif(VOS_TARGET_SIM)
     project(vos_sim C)
     set(CMAKE_C_STANDARD 11)
     set(CMAKE_C_EXTENSIONS ON)
@@ -12,10 +28,14 @@ if(VOS_TARGET_SIM)
 
     add_executable(vos_sim
         src/main.c
+        src/core/vos_fs_common.c
+        src/core/vos_config.c
         src/hal/sim_sdl2/hal_sim.c
+        src/hal/sim_sdl2/hal_fs_sim.c
         src/gui/gfx.c
         src/gui/wm.c
         src/apps/app_sysinfo.c
+        src/apps/app_files.c
         src/apps/app_calc.c
         src/apps/app_mines.c
         src/apps/app_notepad.c
@@ -53,23 +73,31 @@ else()
 
     add_executable(vos_picocalc
         src/main.c
+        src/core/vos_fs_common.c
+        src/core/vos_config.c
         src/hal/picocalc/picocalc_psram.c
         src/hal/picocalc/picocalc_display.c
         src/hal/picocalc/picocalc_keyboard.c
         src/hal/picocalc/picocalc_audio.c
+        src/hal/picocalc/picocalc_sdcard.c
+        src/hal/picocalc/hal_fs_picocalc.c
         src/hal/picocalc/hal_picocalc.c
         src/gui/gfx.c
         src/gui/wm.c
         src/apps/app_sysinfo.c
+        src/apps/app_files.c
         src/apps/app_calc.c
         src/apps/app_mines.c
         src/apps/app_notepad.c
         src/apps/app_settings.c
+        third_party/fatfs/ff.c
+        third_party/fatfs/ffunicode.c
     )
 
     target_include_directories(vos_picocalc PRIVATE
         src
         src/hal/picocalc
+        third_party/fatfs
     )
 
     target_compile_definitions(vos_picocalc PRIVATE VOS_PICOCALC=1)
@@ -85,7 +113,6 @@ else()
         hardware_sync
     )
 
-    # Enable USB stdio for debug serial logging; disable UART0 (optional)
     pico_enable_stdio_usb(vos_picocalc 1)
     pico_enable_stdio_uart(vos_picocalc 1)
 

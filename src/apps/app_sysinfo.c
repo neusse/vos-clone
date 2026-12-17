@@ -1,4 +1,5 @@
 #include "apps/apps.h"
+#include "core/vos_fs.h"
 #include "gui/gfx.h"
 
 #include <stdio.h>
@@ -39,7 +40,8 @@ static void sysinfo_draw(vos_window_t *win, int16_t cx, int16_t cy, int16_t cw, 
     gfx_text(x, y, line, th->text);
     y = (int16_t)(y + 13);
 
-    snprintf(line, sizeof(line), "Screen: %dx%d RGB565", VOS_SCREEN_W, VOS_SCREEN_H);
+    snprintf(line, sizeof(line), "Screen: %dx%d  SD:%s", VOS_SCREEN_W, VOS_SCREEN_H,
+             vos_fs_is_mounted() ? "OK" : "None");
     gfx_text(x, y, line, th->text);
     y = (int16_t)(y + 13);
 
