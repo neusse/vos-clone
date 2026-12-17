@@ -9,11 +9,28 @@
 static int s_dma_ch = -1;
 static dma_channel_config s_dma_cfg;
 
+/* Double-buffered 8-bit big-endian scanline buffers (zero spi_set_format toggling!) */
+static uint8_t s_line_buf[2][VOS_SCREEN_W * 2];
+
+static inline void lcd_drain_rx(void) {
+    while (spi_is_readable(PICOCALC_LCD_SPI)) {
+        (void)spi_get_hw(PICOCALC_LCD_SPI)->dr;
+    }
+}
+
+static inline void lcd_wait_idle(void) {
+    while (spi_is_busy(PICOCALC_LCD_SPI)) {
+        tight_loop_contents();
+    }
+    lcd_drain_rx();
+}
+
 static inline void lcd_cs_select(void) {
     gpio_put(PICOCALC_LCD_CS_PIN, 0);
 }
 
 static inline void lcd_cs_deselect(void) {
+    lcd_wait_idle();
     gpio_put(PICOCALC_LCD_CS_PIN, 1);
 }
 
@@ -42,6 +59,7 @@ static void lcd_cmd_u8(uint8_t cmd, uint8_t val) {
 }
 
 void picocalc_display_init(void) {
+    /* Stay in 8-bit SPI mode permanently to avoid PL022 SSE clock glitches */
     spi_init(PICOCALC_LCD_SPI, PICOCALC_LCD_BAUDRATE);
     spi_set_format(PICOCALC_LCD_SPI, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
 
@@ -60,17 +78,17 @@ void picocalc_display_init(void) {
     gpio_init(PICOCALC_LCD_RST_PIN);
     gpio_set_dir(PICOCALC_LCD_RST_PIN, GPIO_OUT);
 
-    /* Hardware reset */
+    /* Clean hardware reset */
     gpio_put(PICOCALC_LCD_RST_PIN, 1);
-    sleep_ms(10);
-    gpio_put(PICOCALC_LCD_RST_PIN, 0);
     sleep_ms(20);
+    gpio_put(PICOCALC_LCD_RST_PIN, 0);
+    sleep_ms(50);
     gpio_put(PICOCALC_LCD_RST_PIN, 1);
-    sleep_ms(120);
+    sleep_ms(150);
 
     /* ST7365P / ILI9488-compatible init sequence for ClockworkPi PicoCalc 320x320 IPS */
     lcd_write_cmd(0x01); /* SWRESET */
-    sleep_ms(120);
+    sleep_ms(150);
 
     lcd_cmd_u8(0xF0, 0xC3); /* Command Set Control: enable extension 1 */
     lcd_cmd_u8(0xF0, 0x96); /* Command Set Control: enable extension 2 */
@@ -104,19 +122,36 @@ void picocalc_display_init(void) {
     lcd_cmd_u8(0xF0, 0x3C); /* Disable extension 1 */
     lcd_cmd_u8(0xF0, 0x69); /* Disable extension 2 */
 
+    /* Explicitly reset hardware vertical scroll to 0 so prior firmware state cannot fold screen */
+    {
+        const uint8_t vscrdef[] = { 0x00, 0x00, 0x01, 0x40, 0x00, 0x00 }; /* TFA=0, VSA=320, BFA=0 */
+        lcd_cmd_data(0x33, vscrdef, sizeof(vscrdef));
+        const uint8_t vscrsadd[] = { 0x00, 0x00 };
+        lcd_cmd_data(0x37, vscrsadd, sizeof(vscrsadd));
+    }
+
+    lcd_write_cmd(0x13); /* NORON (Normal Display Mode On) */
     lcd_write_cmd(0x21); /* INVON (IPS panel polarity) */
     lcd_write_cmd(0x11); /* SLPOUT */
     sleep_ms(120);
     lcd_write_cmd(0x29); /* DISPON */
     sleep_ms(50);
 
-    /* Claim DMA channel for 16-bit RGB565 SPI1 transfers */
+    /* Claim DMA channel for 8-bit SPI1 transfers (matches permanent 8-bit SPI format) */
     s_dma_ch = dma_claim_unused_channel(true);
     s_dma_cfg = dma_channel_get_default_config(s_dma_ch);
-    channel_config_set_transfer_data_size(&s_dma_cfg, DMA_SIZE_16);
+    channel_config_set_transfer_data_size(&s_dma_cfg, DMA_SIZE_8);
     channel_config_set_dreq(&s_dma_cfg, spi_get_dreq(PICOCALC_LCD_SPI, true));
     channel_config_set_read_increment(&s_dma_cfg, true);
     channel_config_set_write_increment(&s_dma_cfg, false);
+}
+
+static inline void pack_scanline_be(const vos_color_t *src, uint8_t *dst) {
+    for (int x = 0; x < VOS_SCREEN_W; x++) {
+        uint16_t c = src[x];
+        dst[x * 2]     = (uint8_t)(c >> 8);
+        dst[x * 2 + 1] = (uint8_t)(c & 0xFFu);
+    }
 }
 
 void picocalc_display_present(const vos_color_t *fb) {
@@ -127,25 +162,31 @@ void picocalc_display_present(const vos_color_t *fb) {
     lcd_cmd_data(0x2B, row, 4);
     lcd_write_cmd(0x2C); /* RAMWR */
 
-    /* Switch SPI1 to 16-bit MSB-first so DMA streams RGB565 pixels directly */
-    spi_set_format(PICOCALC_LCD_SPI, 16, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
+    /* Stream all 320 scanlines in permanent 8-bit SPI mode via double-buffered DMA */
     gpio_put(PICOCALC_LCD_DC_PIN, 1);
     lcd_cs_select();
 
-    dma_channel_configure(
-        s_dma_ch,
-        &s_dma_cfg,
-        &spi_get_hw(PICOCALC_LCD_SPI)->dr,
-        fb,
-        (uint32_t)(VOS_SCREEN_W * VOS_SCREEN_H),
-        true
-    );
-    dma_channel_wait_for_finish_blocking(s_dma_ch);
+    pack_scanline_be(fb, s_line_buf[0]);
+    for (int y = 0; y < VOS_SCREEN_H; y++) {
+        int cur = y & 1;
+        int nxt = cur ^ 1;
 
-    while (spi_is_busy(PICOCALC_LCD_SPI)) {
-        tight_loop_contents();
+        dma_channel_configure(
+            s_dma_ch,
+            &s_dma_cfg,
+            &spi_get_hw(PICOCALC_LCD_SPI)->dr,
+            s_line_buf[cur],
+            (uint32_t)(VOS_SCREEN_W * 2),
+            true
+        );
+
+        if (y + 1 < VOS_SCREEN_H) {
+            pack_scanline_be(fb + (size_t)(y + 1) * VOS_SCREEN_W, s_line_buf[nxt]);
+        }
+
+        dma_channel_wait_for_finish_blocking(s_dma_ch);
+        lcd_drain_rx();
     }
 
     lcd_cs_deselect();
-    spi_set_format(PICOCALC_LCD_SPI, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
 }
