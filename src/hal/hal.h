@@ -50,6 +50,7 @@ typedef enum {
     VOS_EVT_MOUSE_MOVE,
     VOS_EVT_MOUSE_DOWN,
     VOS_EVT_MOUSE_UP,
+    VOS_EVT_MOUSE_WHEEL,
     VOS_EVT_QUIT
 } vos_evt_type_t;
 
@@ -60,6 +61,7 @@ typedef struct {
     int16_t y;          /* Pointer Y (0..VOS_SCREEN_H-1) */
     uint8_t button;     /* 1 = Left, 2 = Right, 3 = Middle */
     uint8_t mods;       /* Bit 0: Shift, Bit 1: Ctrl, Bit 2: Alt */
+    int8_t  wheel;      /* Vertical scroll (+1 = up, -1 = down) */
 } vos_event_t;
 
 typedef struct {

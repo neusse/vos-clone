@@ -1,6 +1,7 @@
 #include "apps/apps.h"
 #include "core/vos_fs.h"
 #include "gui/gfx.h"
+#include "gui/modal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -114,18 +115,27 @@ static void files_activate_selected(files_state_t *fs) {
     }
 }
 
-static void files_delete_selected(files_state_t *fs) {
-    if (!vos_fs_is_mounted() || fs->count == 0) return;
-    vos_fs_dirent_t *e = &fs->entries[fs->selected];
-    char target[520];
-    files_join_path(fs->cwd, e->name, target, sizeof(target));
-    if (vos_fs_remove(target) == VOS_FS_OK) {
+static char s_pending_del_path[520];
+
+static void files_delete_confirmed(bool confirmed, void *ctx) {
+    files_state_t *fs = (files_state_t *)ctx;
+    if (!confirmed || !fs) return;
+    if (vos_fs_remove(s_pending_del_path) == VOS_FS_OK) {
         hal_beep(520, 20);
         files_refresh(fs);
     } else {
         snprintf(fs->status, sizeof(fs->status), "Delete failed");
         hal_beep(260, 40);
     }
+}
+
+static void files_delete_selected(files_state_t *fs) {
+    if (!vos_fs_is_mounted() || fs->count == 0) return;
+    vos_fs_dirent_t *e = &fs->entries[fs->selected];
+    files_join_path(fs->cwd, e->name, s_pending_del_path, sizeof(s_pending_del_path));
+    char msg[96];
+    snprintf(msg, sizeof(msg), "Delete %.24s?", e->name);
+    modal_confirm("Delete", msg, "Delete", files_delete_confirmed, fs);
 }
 
 static void files_open(vos_window_t *win) {
@@ -196,6 +206,14 @@ static void files_draw(vos_window_t *win, int16_t cx, int16_t cy, int16_t cw, in
 
 static void files_event(vos_window_t *win, const vos_event_t *evt, int16_t cx, int16_t cy, int16_t cw, int16_t ch) {
     files_state_t *fs = (files_state_t *)win->user_data;
+
+    if (evt->type == VOS_EVT_MOUSE_WHEEL && fs->count > 0) {
+        int step = evt->wheel > 0 ? -2 : 2;
+        fs->selected += step;
+        if (fs->selected < 0) fs->selected = 0;
+        if (fs->selected >= fs->count) fs->selected = fs->count - 1;
+        return;
+    }
 
     if (evt->type == VOS_EVT_MOUSE_DOWN && evt->button == 1) {
         vos_rect_t r_up   = { (int16_t)(cx + 4), (int16_t)(cy + 3), 30, 16 };

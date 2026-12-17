@@ -29,8 +29,12 @@ int main(void) {
     wm_register_app(app_vscript_desc());
     wm_register_app(app_sheet_desc());
     wm_register_app(app_calc_desc());
-    wm_register_app(app_mines_desc());
+    wm_register_app(app_timer_desc());
     wm_register_app(app_notepad_desc());
+    wm_register_app(app_mines_desc());
+    wm_register_app(app_breakout_desc());
+    wm_register_app(app_comets_desc());
+    wm_register_app(app_pinball_desc());
     wm_register_app(app_settings_desc());
 
     /* Open System Info at boot for immediate hardware verification */
@@ -41,6 +45,7 @@ int main(void) {
 
     while (running) {
         vos_fs_poll();
+        app_timer_tick();
 
         vos_event_t evt;
         while (hal_poll_event(&evt)) {
@@ -51,7 +56,7 @@ int main(void) {
         }
 
         uint32_t now = hal_millis();
-        if (now - last_frame_ms >= 33u) { /* ~30 FPS smooth refresh */
+        if (now - last_frame_ms >= 33u && wm_needs_redraw()) { /* ~30 FPS when dirty/animating */
             last_frame_ms = now;
             wm_render();
             hal_present();

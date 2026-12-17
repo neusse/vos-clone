@@ -1,6 +1,7 @@
 #include "apps/apps.h"
 #include "core/vos_fs.h"
 #include "gui/gfx.h"
+#include "gui/modal.h"
 #include "vscript/vscript.h"
 
 #include <stdio.h>
@@ -314,12 +315,25 @@ static void draw_vscript_runner(int16_t cx, int16_t cy, int16_t cw, int16_t ch, 
     }
 }
 
+static void vs_modal_open_cb(const char *path, void *ctx) {
+    (void)ctx;
+    app_vscript_open_file(path, false);
+}
+
+static void vs_modal_save_cb(const char *path, void *ctx) {
+    (void)ctx;
+    if (!path || !path[0]) return;
+    snprintf(s_vs.path, sizeof(s_vs.path), "%s", path);
+    vs_save_file();
+}
+
 static void draw_vscript_editor(int16_t cx, int16_t cy, int16_t cw, int16_t ch, const vos_theme_t *th) {
     /* Editor toolbar */
-    gfx_button((int16_t)(cx + 3),   (int16_t)(cy + 2), 38, 15, "Run",  th, false, true);
-    gfx_button((int16_t)(cx + 44),  (int16_t)(cy + 2), 42, 15, "Demo", th, false, false);
-    gfx_button((int16_t)(cx + 89),  (int16_t)(cy + 2), 40, 15, "Save", th, false, false);
-    gfx_button((int16_t)(cx + 132), (int16_t)(cy + 2), 34, 15, "Clr",  th, false, false);
+    gfx_button((int16_t)(cx + 3),   (int16_t)(cy + 2), 34, 15, "Run",  th, false, true);
+    gfx_button((int16_t)(cx + 39),  (int16_t)(cy + 2), 38, 15, "Open", th, false, false);
+    gfx_button((int16_t)(cx + 79),  (int16_t)(cy + 2), 38, 15, "Save", th, false, false);
+    gfx_button((int16_t)(cx + 119), (int16_t)(cy + 2), 38, 15, "Demo", th, false, false);
+    gfx_button((int16_t)(cx + 159), (int16_t)(cy + 2), 30, 15, "Clr",  th, false, false);
 
     /* Code box */
     int16_t ex = (int16_t)(cx + 3);
@@ -436,6 +450,12 @@ static void vs_event(vos_window_t *win, const vos_event_t *evt, int16_t cx, int1
                                    (evt->y - vy) + s_vs.scroll_y,
                                    evt->button == 1);
             }
+        } else if (evt->type == VOS_EVT_MOUSE_WHEEL) {
+            int rw = 0, rh = 0;
+            vscript_window_size(s_vs.vm, &rw, &rh, NULL);
+            s_vs.scroll_y += (evt->wheel > 0) ? -16 : 16;
+            if (s_vs.scroll_y < 0) s_vs.scroll_y = 0;
+            if (rh > vh && s_vs.scroll_y > rh - vh) s_vs.scroll_y = rh - vh;
         } else if (evt->type == VOS_EVT_KEY_DOWN) {
             /* Ctrl+C stops runaway scripts cleanly */
             if ((evt->mods & 0x02u) && (evt->key == 'c' || evt->key == 'C')) {
@@ -469,17 +489,35 @@ static void vs_event(vos_window_t *win, const vos_event_t *evt, int16_t cx, int1
 
     /* Editor View Events */
     if (evt->type == VOS_EVT_MOUSE_DOWN && evt->button == 1) {
-        vos_rect_t r_run  = { (int16_t)(cx + 3),   (int16_t)(cy + 2), 38, 15 };
-        vos_rect_t r_demo = { (int16_t)(cx + 44),  (int16_t)(cy + 2), 42, 15 };
-        vos_rect_t r_save = { (int16_t)(cx + 89),  (int16_t)(cy + 2), 40, 15 };
-        vos_rect_t r_clr  = { (int16_t)(cx + 132), (int16_t)(cy + 2), 34, 15 };
+        vos_rect_t r_run  = { (int16_t)(cx + 3),   (int16_t)(cy + 2), 34, 15 };
+        vos_rect_t r_open = { (int16_t)(cx + 39),  (int16_t)(cy + 2), 38, 15 };
+        vos_rect_t r_save = { (int16_t)(cx + 79),  (int16_t)(cy + 2), 38, 15 };
+        vos_rect_t r_demo = { (int16_t)(cx + 119), (int16_t)(cy + 2), 38, 15 };
+        vos_rect_t r_clr  = { (int16_t)(cx + 159), (int16_t)(cy + 2), 30, 15 };
         if (vos_rect_contains(r_run, evt->x, evt->y))  { vs_start_script(); return; }
+        if (vos_rect_contains(r_open, evt->x, evt->y)) { modal_open_file("Open Script", "/Apps", ".vs", vs_modal_open_cb, NULL); return; }
+        if (vos_rect_contains(r_save, evt->x, evt->y)) {
+            const char *base = strrchr(s_vs.path, '/');
+            modal_save_file("Save Script", "/Apps", base ? base + 1 : "script.vs", vs_modal_save_cb, NULL);
+            return;
+        }
         if (vos_rect_contains(r_demo, evt->x, evt->y)) { vs_load_demo(s_vs.demo_idx + 1); hal_beep(880, 15); return; }
-        if (vos_rect_contains(r_save, evt->x, evt->y)) { vs_save_file(); return; }
         if (vos_rect_contains(r_clr, evt->x, evt->y))  { s_vs.src[0] = '\0'; s_vs.src_len = 0; s_vs.status[0] = '\0'; return; }
     } else if (evt->type == VOS_EVT_KEY_DOWN) {
+        if ((evt->mods & 0x02u) && (evt->key == 'o' || evt->key == 'O')) {
+            modal_open_file("Open Script", "/Apps", ".vs", vs_modal_open_cb, NULL);
+            return;
+        }
         if ((evt->mods & 0x02u) && (evt->key == 'r' || evt->key == 'R')) { vs_start_script(); return; }
-        if ((evt->mods & 0x02u) && (evt->key == 's' || evt->key == 'S')) { vs_save_file(); return; }
+        if ((evt->mods & 0x02u) && (evt->key == 's' || evt->key == 'S')) {
+            if (evt->mods & 0x01u) {
+                const char *base = strrchr(s_vs.path, '/');
+                modal_save_file("Save Script", "/Apps", base ? base + 1 : "script.vs", vs_modal_save_cb, NULL);
+            } else {
+                vs_save_file();
+            }
+            return;
+        }
         if (evt->key == VOS_KEY_BACKSPACE) {
             if (s_vs.src_len > 0) s_vs.src[--s_vs.src_len] = '\0';
         } else if (evt->key == VOS_KEY_ENTER) {
@@ -503,16 +541,17 @@ static void vs_event(vos_window_t *win, const vos_event_t *evt, int16_t cx, int1
 }
 
 static const vos_app_desc_t s_vscript_app = {
-    .id          = "vscript",
-    .name        = "VScript",
-    .short_label = "VScript",
-    .category    = VOS_CAT_UTILITIES,
-    .default_w   = 256,
-    .default_h   = 214,
-    .on_open     = vs_open,
-    .on_close    = vs_close,
-    .on_draw     = vs_draw,
-    .on_event    = vs_event
+    .id                = "vscript",
+    .name              = "VScript",
+    .short_label       = "VScript",
+    .category          = VOS_CAT_UTILITIES,
+    .default_w         = 256,
+    .default_h         = 214,
+    .on_open           = vs_open,
+    .on_close          = vs_close,
+    .on_draw           = vs_draw,
+    .on_event          = vs_event,
+    .continuous_redraw = true
 };
 
 const vos_app_desc_t *app_vscript_desc(void) {

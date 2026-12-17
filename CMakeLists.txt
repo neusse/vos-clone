@@ -55,13 +55,18 @@ elseif(VOS_TARGET_SIM)
         src/hal/sim_sdl2/hal_fs_sim.c
         src/hal/sim_sdl2/hal_bt_mouse_sim.c
         src/gui/gfx.c
+        src/gui/modal.c
         src/gui/wm.c
         src/apps/app_sysinfo.c
         src/apps/app_files.c
         src/apps/app_vscript.c
         src/apps/app_sheet.c
         src/apps/app_calc.c
+        src/apps/app_timer.c
         src/apps/app_mines.c
+        src/apps/app_breakout.c
+        src/apps/app_comets.c
+        src/apps/app_pinball.c
         src/apps/app_notepad.c
         src/apps/app_settings.c
         src/vscript/vscript_compile.c
@@ -111,13 +116,18 @@ else()
         src/hal/picocalc/hal_fs_picocalc.c
         src/hal/picocalc/hal_picocalc.c
         src/gui/gfx.c
+        src/gui/modal.c
         src/gui/wm.c
         src/apps/app_sysinfo.c
         src/apps/app_files.c
         src/apps/app_vscript.c
         src/apps/app_sheet.c
         src/apps/app_calc.c
+        src/apps/app_timer.c
         src/apps/app_mines.c
+        src/apps/app_breakout.c
+        src/apps/app_comets.c
+        src/apps/app_pinball.c
         src/apps/app_notepad.c
         src/apps/app_settings.c
         src/vscript/vscript_compile.c

@@ -211,6 +211,18 @@ bool hal_poll_event(vos_event_t *evt) {
                 else evt->button = 3;
                 return true;
 
+            case SDL_MOUSEWHEEL: {
+                int wy = se.wheel.y;
+                if (wy > 127) wy = 127;
+                if (wy < -127) wy = -127;
+                if (wy == 0) continue;
+                evt->type = VOS_EVT_MOUSE_WHEEL;
+                evt->x = s_ptr_x;
+                evt->y = s_ptr_y;
+                evt->wheel = (int8_t)wy;
+                return true;
+            }
+
             case SDL_KEYDOWN:
             case SDL_KEYUP: {
                 uint16_t key = map_sdl_key(se.key.keysym.sym, se.key.keysym.mod);

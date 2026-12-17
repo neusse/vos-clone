@@ -1,6 +1,7 @@
 #include "apps/apps.h"
 #include "core/vos_sheet.h"
 #include "gui/gfx.h"
+#include "gui/modal.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -77,6 +78,26 @@ static void sheet_save_now(void) {
     }
 }
 
+static void sheet_modal_open_cb(const char *path, void *ctx) {
+    (void)ctx;
+    app_sheet_open_file(path);
+}
+
+static void sheet_modal_save_cb(const char *path, void *ctx) {
+    (void)ctx;
+    if (!path || !path[0]) return;
+    snprintf(s_sh.path, sizeof(s_sh.path), "%s", path);
+    sheet_save_now();
+}
+
+static void sheet_clear_confirmed(bool confirmed, void *ctx) {
+    (void)ctx;
+    if (!confirmed) return;
+    vos_sheet_clear(&s_sh.sheet);
+    snprintf(s_sh.status, sizeof(s_sh.status), "Cleared");
+    sheet_sync_edit_from_sel();
+}
+
 static void sheet_open(vos_window_t *win) {
     sheet_init_once();
     win->user_data = &s_sh;
@@ -85,11 +106,12 @@ static void sheet_open(vos_window_t *win) {
 static void sheet_draw(vos_window_t *win, int16_t cx, int16_t cy, int16_t cw, int16_t ch, const vos_theme_t *th) {
     (void)win;
     /* Toolbar + status */
-    gfx_button((int16_t)(cx + 3),   (int16_t)(cy + 2), 38, 15, "Save", th, false, false);
-    gfx_button((int16_t)(cx + 44),  (int16_t)(cy + 2), 40, 15, "Demo", th, false, false);
-    gfx_button((int16_t)(cx + 87),  (int16_t)(cy + 2), 34, 15, "Clr",  th, false, false);
+    gfx_button((int16_t)(cx + 3),   (int16_t)(cy + 2), 38, 15, "Open", th, false, false);
+    gfx_button((int16_t)(cx + 43),  (int16_t)(cy + 2), 38, 15, "Save", th, false, false);
+    gfx_button((int16_t)(cx + 83),  (int16_t)(cy + 2), 38, 15, "Demo", th, false, false);
+    gfx_button((int16_t)(cx + 123), (int16_t)(cy + 2), 30, 15, "Clr",  th, false, false);
     if (s_sh.status[0]) {
-        gfx_text((int16_t)(cx + 126), (int16_t)(cy + 6), s_sh.status, th->text_dim);
+        gfx_text((int16_t)(cx + 157), (int16_t)(cy + 6), s_sh.status, th->text_dim);
     }
 
     /* Formula bar: [A1] [raw/edit text] */
@@ -182,11 +204,24 @@ static void sheet_move_sel(int dc, int dr) {
 
 static void sheet_event(vos_window_t *win, const vos_event_t *evt, int16_t cx, int16_t cy, int16_t cw, int16_t ch) {
     (void)win;
+    if (evt->type == VOS_EVT_MOUSE_WHEEL) {
+        sheet_move_sel(0, evt->wheel > 0 ? -2 : 2);
+        return;
+    }
     if (evt->type == VOS_EVT_MOUSE_DOWN && evt->button == 1) {
-        vos_rect_t r_save = { (int16_t)(cx + 3),  (int16_t)(cy + 2), 38, 15 };
-        vos_rect_t r_demo = { (int16_t)(cx + 44), (int16_t)(cy + 2), 40, 15 };
-        vos_rect_t r_clr  = { (int16_t)(cx + 87), (int16_t)(cy + 2), 34, 15 };
-        if (vos_rect_contains(r_save, evt->x, evt->y)) { sheet_save_now(); return; }
+        vos_rect_t r_open = { (int16_t)(cx + 3),   (int16_t)(cy + 2), 38, 15 };
+        vos_rect_t r_save = { (int16_t)(cx + 43),  (int16_t)(cy + 2), 38, 15 };
+        vos_rect_t r_demo = { (int16_t)(cx + 83),  (int16_t)(cy + 2), 38, 15 };
+        vos_rect_t r_clr  = { (int16_t)(cx + 123), (int16_t)(cy + 2), 30, 15 };
+        if (vos_rect_contains(r_open, evt->x, evt->y)) {
+            modal_open_file("Open Sheet", "/Sheets", ".sh", sheet_modal_open_cb, NULL);
+            return;
+        }
+        if (vos_rect_contains(r_save, evt->x, evt->y)) {
+            const char *base = strrchr(s_sh.path, '/');
+            modal_save_file("Save Sheet", "/Sheets", base ? base + 1 : "sheet.sh", sheet_modal_save_cb, NULL);
+            return;
+        }
         if (vos_rect_contains(r_demo, evt->x, evt->y)) {
             vos_sheet_load_demo(&s_sh.sheet);
             snprintf(s_sh.status, sizeof(s_sh.status), "Demo loaded");
@@ -195,10 +230,7 @@ static void sheet_event(vos_window_t *win, const vos_event_t *evt, int16_t cx, i
             return;
         }
         if (vos_rect_contains(r_clr, evt->x, evt->y)) {
-            vos_sheet_clear(&s_sh.sheet);
-            snprintf(s_sh.status, sizeof(s_sh.status), "Cleared");
-            sheet_sync_edit_from_sel();
-            hal_beep(660, 15);
+            modal_confirm("Clear Sheet", "Clear all cells in sheet?", "Clear", sheet_clear_confirmed, NULL);
             return;
         }
 
@@ -217,8 +249,17 @@ static void sheet_event(vos_window_t *win, const vos_event_t *evt, int16_t cx, i
             }
         }
     } else if (evt->type == VOS_EVT_KEY_DOWN) {
+        if ((evt->mods & 0x02u) && (evt->key == 'o' || evt->key == 'O')) {
+            modal_open_file("Open Sheet", "/Sheets", ".sh", sheet_modal_open_cb, NULL);
+            return;
+        }
         if ((evt->mods & 0x02u) && (evt->key == 's' || evt->key == 'S')) {
-            sheet_save_now();
+            if (evt->mods & 0x01u) {
+                const char *base = strrchr(s_sh.path, '/');
+                modal_save_file("Save Sheet", "/Sheets", base ? base + 1 : "sheet.sh", sheet_modal_save_cb, NULL);
+            } else {
+                sheet_save_now();
+            }
             return;
         }
         if (evt->key == VOS_KEY_UP)    { sheet_move_sel(0, -1); return; }

@@ -8,9 +8,16 @@ const vos_app_desc_t *app_files_desc(void);
 const vos_app_desc_t *app_vscript_desc(void);
 const vos_app_desc_t *app_sheet_desc(void);
 const vos_app_desc_t *app_calc_desc(void);
+const vos_app_desc_t *app_timer_desc(void);
 const vos_app_desc_t *app_mines_desc(void);
+const vos_app_desc_t *app_breakout_desc(void);
+const vos_app_desc_t *app_comets_desc(void);
+const vos_app_desc_t *app_pinball_desc(void);
 const vos_app_desc_t *app_notepad_desc(void);
 const vos_app_desc_t *app_settings_desc(void);
+
+/* Background tick hooks */
+void app_timer_tick(void);
 
 /* Cross-app openers */
 void app_notepad_open_file(const char *path);

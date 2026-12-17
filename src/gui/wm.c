@@ -1,5 +1,6 @@
 #include "gui/wm.h"
 #include "gui/gfx.h"
+#include "gui/modal.h"
 #include "core/vos_bt_mouse.h"
 
 #include <stdio.h>
@@ -16,8 +17,11 @@ static int s_win_count = 0;
 static int s_theme_idx = 0;
 static vos_theme_t s_theme;
 
+/* Categorized [V OS] start menu + submenu state */
 static bool s_apps_menu_open = false;
-static int  s_apps_menu_sel = 0;
+static int  s_cat_sel = 0;         /* 0..VOS_CAT_COUNT-1 */
+static bool s_submenu_open = false;
+static int  s_sub_sel = 0;
 
 static bool s_ctx_menu_open = false;
 static int16_t s_ctx_x = 0, s_ctx_y = 0;
@@ -26,6 +30,24 @@ static int16_t s_ctx_x = 0, s_ctx_y = 0;
 static int s_drag_slot = -1;
 static int16_t s_drag_off_x = 0;
 static int16_t s_drag_off_y = 0;
+
+/* Dirty-frame skip tracking */
+static bool s_dirty = true;
+static uint32_t s_last_half_sec = 0xFFFFFFFFu;
+static int16_t s_last_px = -1, s_last_py = -1;
+static bool s_last_cm = false;
+static vos_bt_state_t s_last_bt = VOS_BT_OFF;
+
+/* Optional background countdown badge in Taskbar */
+static char s_timer_badge[12];
+static bool s_timer_alerting = false;
+
+static const char *CAT_NAMES[VOS_CAT_COUNT] = {
+    "Utilities",
+    "Games",
+    "Media",
+    "System"
+};
 
 static int find_free_slot(void) {
     for (int i = 0; i < VOS_MAX_WINDOWS; i++) {
@@ -47,6 +69,7 @@ static void bring_to_front_slot(int slot) {
         s_win_order[i] = s_win_order[i + 1];
     }
     s_win_order[s_win_count - 1] = slot;
+    s_dirty = true;
 }
 
 static void get_client_rect(const vos_window_t *w, int16_t *cx, int16_t *cy, int16_t *cw, int16_t *ch) {
@@ -56,25 +79,89 @@ static void get_client_rect(const vos_window_t *w, int16_t *cx, int16_t *cy, int
     *ch = (int16_t)(w->h - VOS_TITLEBAR_H - 6);
 }
 
+static int collect_cat_apps(vos_app_category_t cat, const vos_app_desc_t **out, int max_out) {
+    int n = 0;
+    for (int i = 0; i < s_app_count && n < max_out; i++) {
+        if (s_apps[i]->category == cat) {
+            out[n++] = s_apps[i];
+        }
+    }
+    return n;
+}
+
+void wm_mark_dirty(void) {
+    s_dirty = true;
+}
+
+void wm_set_timer_badge(const char *text, bool alerting) {
+    char next[12];
+    if (text && text[0]) {
+        snprintf(next, sizeof(next), "%.11s", text);
+    } else {
+        next[0] = '\0';
+    }
+    if (strcmp(next, s_timer_badge) != 0 || alerting != s_timer_alerting) {
+        snprintf(s_timer_badge, sizeof(s_timer_badge), "%s", next);
+        s_timer_alerting = alerting;
+        s_dirty = true;
+    }
+}
+
+bool wm_needs_redraw(void) {
+    if (s_dirty) return true;
+
+    /* Check pointer / cursor mode changes */
+    int16_t px = 0, py = 0;
+    bool cm = false;
+    hal_get_pointer(&px, &py, &cm);
+    if (px != s_last_px || py != s_last_py || cm != s_last_cm) return true;
+
+    /* Check BT connection/scan status change */
+    vos_bt_state_t bts = vos_bt_mouse_state();
+    if (bts != s_last_bt) return true;
+
+    /* 500 ms heartbeat for taskbar clock, blinking text carets, BT scan blink & timer alert */
+    uint32_t half_sec = hal_millis() / 500u;
+    if (half_sec != s_last_half_sec) return true;
+
+    /* Continuous-redraw apps (games, VScript runner, active timer) */
+    for (int i = 0; i < s_win_count; i++) {
+        vos_window_t *w = &s_windows[s_win_order[i]];
+        if (w->active && w->app && w->app->continuous_redraw) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void wm_init(void) {
     memset(s_windows, 0, sizeof(s_windows));
     s_win_count = 0;
     s_app_count = 0;
     s_apps_menu_open = false;
+    s_submenu_open = false;
+    s_cat_sel = 0;
+    s_sub_sel = 0;
     s_ctx_menu_open = false;
     s_drag_slot = -1;
+    s_timer_badge[0] = '\0';
+    s_timer_alerting = false;
+    s_dirty = true;
+    modal_init();
     wm_set_theme(0);
 }
 
 void wm_register_app(const vos_app_desc_t *app) {
     if (!app || s_app_count >= VOS_MAX_APPS) return;
     s_apps[s_app_count++] = app;
+    s_dirty = true;
 }
 
 void wm_set_theme(int theme_index) {
     if (theme_index < 0) theme_index = 0;
     s_theme_idx = theme_index % VOS_THEME_COUNT;
     s_theme = vos_get_theme_preset(s_theme_idx);
+    s_dirty = true;
 }
 
 int wm_get_theme_index(void) {
@@ -83,6 +170,29 @@ int wm_get_theme_index(void) {
 
 const vos_theme_t *wm_get_theme(void) {
     return &s_theme;
+}
+
+void wm_toggle_maximize(vos_window_t *win) {
+    if (!win || !win->active) return;
+    if (!win->maximized) {
+        win->restore_x = win->x;
+        win->restore_y = win->y;
+        win->restore_w = win->w;
+        win->restore_h = win->h;
+        win->x = 0;
+        win->y = 0;
+        win->w = VOS_SCREEN_W;
+        win->h = (int16_t)(VOS_SCREEN_H - VOS_TASKBAR_H);
+        win->maximized = true;
+    } else {
+        win->x = win->restore_x;
+        win->y = win->restore_y;
+        win->w = win->restore_w;
+        win->h = win->restore_h;
+        win->maximized = false;
+    }
+    s_dirty = true;
+    hal_beep(win->maximized ? 1046 : 784, 15);
 }
 
 vos_window_t *wm_open_app(const char *app_id) {
@@ -94,7 +204,9 @@ vos_window_t *wm_open_app(const char *app_id) {
         if (s_windows[slot].active && strcmp(s_windows[slot].app->id, app_id) == 0) {
             bring_to_front_slot(slot);
             s_apps_menu_open = false;
+            s_submenu_open = false;
             s_ctx_menu_open = false;
+            s_dirty = true;
             return &s_windows[slot];
         }
     }
@@ -131,10 +243,16 @@ vos_window_t *wm_open_app(const char *app_id) {
     }
     if (w->x < 2) w->x = 2;
     if (w->y < 2) w->y = 2;
+    w->restore_x = w->x;
+    w->restore_y = w->y;
+    w->restore_w = w->w;
+    w->restore_h = w->h;
 
     s_win_order[s_win_count++] = slot;
     s_apps_menu_open = false;
+    s_submenu_open = false;
     s_ctx_menu_open = false;
+    s_dirty = true;
 
     if (app->on_open) {
         app->on_open(w);
@@ -163,14 +281,30 @@ void wm_close_window(vos_window_t *win) {
             break;
         }
     }
+    s_dirty = true;
     hal_beep(523, 20);
 }
 
-static vos_rect_t apps_menu_rect(void) {
-    int16_t item_h = 18;
-    int16_t h = (int16_t)(16 + s_app_count * item_h + 6);
-    int16_t w = 136;
+static vos_rect_t cat_menu_rect(void) {
+    int16_t item_h = 20;
+    int16_t h = (int16_t)(16 + VOS_CAT_COUNT * item_h + 6);
+    int16_t w = 114;
     vos_rect_t r = { 2, (int16_t)(VOS_SCREEN_H - VOS_TASKBAR_H - h - 2), w, h };
+    return r;
+}
+
+static vos_rect_t sub_menu_rect(int cat_idx, int app_count) {
+    vos_rect_t mr = cat_menu_rect();
+    int16_t item_h = 18;
+    int count = app_count > 0 ? app_count : 1;
+    int16_t h = (int16_t)(6 + count * item_h);
+    int16_t w = 132;
+    int16_t y = (int16_t)(mr.y + 16 + cat_idx * 20);
+    if (y + h > VOS_SCREEN_H - VOS_TASKBAR_H - 2) {
+        y = (int16_t)(VOS_SCREEN_H - VOS_TASKBAR_H - h - 2);
+    }
+    if (y < 4) y = 4;
+    vos_rect_t r = { (int16_t)(mr.x + mr.w - 2), y, w, h };
     return r;
 }
 
@@ -178,7 +312,7 @@ static vos_rect_t desktop_icon_rect(int idx) {
     int col = idx / 5;
     int row = idx % 5;
     vos_rect_t r = {
-        (int16_t)(8 + col * 62),
+        (int16_t)(8 + col * 60),
         (int16_t)(10 + row * 54),
         54,
         46
@@ -196,14 +330,65 @@ static const char *cat_tag(vos_app_category_t cat) {
     }
 }
 
+static void clamp_window_pos(vos_window_t *w) {
+    if (w->x < -(w->w - 40)) w->x = (int16_t)(-(w->w - 40));
+    if (w->x > VOS_SCREEN_W - 40) w->x = VOS_SCREEN_W - 40;
+    if (w->y < 0) w->y = 0;
+    if (w->y > VOS_SCREEN_H - VOS_TASKBAR_H - VOS_TITLEBAR_H) {
+        w->y = VOS_SCREEN_H - VOS_TASKBAR_H - VOS_TITLEBAR_H;
+    }
+}
+
 bool wm_handle_event(const vos_event_t *evt) {
     if (!evt) return true;
     if (evt->type == VOS_EVT_QUIT) return false;
+    s_dirty = true;
+
+    /* Active modal intercepts all input until closed */
+    if (modal_is_open()) {
+        return modal_handle_event(evt);
+    }
+
+    /* Forward key-up to focused window (for smooth game controls) */
+    if (evt->type == VOS_EVT_KEY_UP) {
+        if (s_win_count > 0 && !s_apps_menu_open) {
+            vos_window_t *top = &s_windows[s_win_order[s_win_count - 1]];
+            if (top->app && top->app->on_event) {
+                int16_t cx, cy, cw, ch;
+                get_client_rect(top, &cx, &cy, &cw, &ch);
+                top->app->on_event(top, evt, cx, cy, cw, ch);
+            }
+        }
+        return true;
+    }
+
+    /* Mouse wheel forwarding (focused window or window under pointer) */
+    if (evt->type == VOS_EVT_MOUSE_WHEEL) {
+        if (s_win_count > 0) {
+            vos_window_t *target = &s_windows[s_win_order[s_win_count - 1]];
+            for (int i = s_win_count - 1; i >= 0; i--) {
+                vos_window_t *w = &s_windows[s_win_order[i]];
+                vos_rect_t wr = { w->x, w->y, w->w, w->h };
+                if (vos_rect_contains(wr, evt->x, evt->y)) {
+                    target = w;
+                    break;
+                }
+            }
+            if (target->app && target->app->on_event) {
+                int16_t cx, cy, cw, ch;
+                get_client_rect(target, &cx, &cy, &cw, &ch);
+                target->app->on_event(target, evt, cx, cy, cw, ch);
+            }
+        }
+        return true;
+    }
 
     /* Global keyboard shortcuts */
     if (evt->type == VOS_EVT_KEY_DOWN) {
         if (evt->key == VOS_KEY_F2) {
             s_apps_menu_open = !s_apps_menu_open;
+            s_submenu_open = s_apps_menu_open;
+            s_sub_sel = 0;
             s_ctx_menu_open = false;
             hal_beep(880, 15);
             return true;
@@ -211,6 +396,7 @@ bool wm_handle_event(const vos_event_t *evt) {
         if (evt->key == VOS_KEY_ESC) {
             if (s_apps_menu_open || s_ctx_menu_open) {
                 s_apps_menu_open = false;
+                s_submenu_open = false;
                 s_ctx_menu_open = false;
                 return true;
             }
@@ -219,26 +405,80 @@ bool wm_handle_event(const vos_event_t *evt) {
                 return true;
             }
         }
+
+        /* Categorized [V OS] menu keyboard navigation */
         if (s_apps_menu_open) {
-            if (evt->key == VOS_KEY_UP && s_app_count > 0) {
-                s_apps_menu_sel = (s_apps_menu_sel - 1 + s_app_count) % s_app_count;
-                return true;
+            const vos_app_desc_t *cat_apps[VOS_MAX_APPS];
+            int cat_n = collect_cat_apps((vos_app_category_t)s_cat_sel, cat_apps, VOS_MAX_APPS);
+
+            if (!s_submenu_open) {
+                if (evt->key == VOS_KEY_UP) {
+                    s_cat_sel = (s_cat_sel - 1 + VOS_CAT_COUNT) % VOS_CAT_COUNT;
+                    s_sub_sel = 0;
+                    return true;
+                }
+                if (evt->key == VOS_KEY_DOWN) {
+                    s_cat_sel = (s_cat_sel + 1) % VOS_CAT_COUNT;
+                    s_sub_sel = 0;
+                    return true;
+                }
+                if (evt->key == VOS_KEY_RIGHT || evt->key == VOS_KEY_ENTER) {
+                    s_submenu_open = true;
+                    s_sub_sel = 0;
+                    return true;
+                }
+            } else {
+                if (evt->key == VOS_KEY_LEFT || evt->key == VOS_KEY_BACKSPACE) {
+                    s_submenu_open = false;
+                    return true;
+                }
+                if (evt->key == VOS_KEY_UP && cat_n > 0) {
+                    s_sub_sel = (s_sub_sel - 1 + cat_n) % cat_n;
+                    return true;
+                }
+                if (evt->key == VOS_KEY_DOWN && cat_n > 0) {
+                    s_sub_sel = (s_sub_sel + 1) % cat_n;
+                    return true;
+                }
+                if (evt->key == VOS_KEY_ENTER && cat_n > 0) {
+                    if (s_sub_sel >= cat_n) s_sub_sel = 0;
+                    wm_open_app(cat_apps[s_sub_sel]->id);
+                    return true;
+                }
             }
-            if (evt->key == VOS_KEY_DOWN && s_app_count > 0) {
-                s_apps_menu_sel = (s_apps_menu_sel + 1) % s_app_count;
-                return true;
-            }
-            if (evt->key == VOS_KEY_ENTER && s_app_count > 0) {
-                wm_open_app(s_apps[s_apps_menu_sel]->id);
-                return true;
-            }
+            return true;
         }
+
+        /* Alt+Tab cycles windows */
         if (evt->key == VOS_KEY_TAB && s_win_count > 1 && (evt->mods & 0x04u)) {
-            /* Alt+Tab cycles windows */
             int bottom = s_win_order[0];
             bring_to_front_slot(bottom);
             return true;
         }
+
+        /* Alt+Enter toggles maximize/restore on focused window */
+        if (evt->key == VOS_KEY_ENTER && (evt->mods & 0x04u) && s_win_count > 0) {
+            wm_toggle_maximize(&s_windows[s_win_order[s_win_count - 1]]);
+            return true;
+        }
+
+        /* Alt+Arrows moves focused window (Shift+Alt+Arrows = 24px step) */
+        if ((evt->mods & 0x04u) && s_win_count > 0 &&
+            (evt->key == VOS_KEY_LEFT || evt->key == VOS_KEY_RIGHT ||
+             evt->key == VOS_KEY_UP   || evt->key == VOS_KEY_DOWN)) {
+            vos_window_t *top = &s_windows[s_win_order[s_win_count - 1]];
+            if (top->maximized) {
+                wm_toggle_maximize(top);
+            }
+            int16_t step = (evt->mods & 0x01u) ? 24 : 8;
+            if (evt->key == VOS_KEY_LEFT)  top->x = (int16_t)(top->x - step);
+            if (evt->key == VOS_KEY_RIGHT) top->x = (int16_t)(top->x + step);
+            if (evt->key == VOS_KEY_UP)    top->y = (int16_t)(top->y - step);
+            if (evt->key == VOS_KEY_DOWN)  top->y = (int16_t)(top->y + step);
+            clamp_window_pos(top);
+            return true;
+        }
+
         /* Forward key event to focused window */
         if (s_win_count > 0) {
             vos_window_t *top = &s_windows[s_win_order[s_win_count - 1]];
@@ -254,23 +494,32 @@ bool wm_handle_event(const vos_event_t *evt) {
     if (evt->type == VOS_EVT_MOUSE_MOVE) {
         if (s_drag_slot >= 0 && s_windows[s_drag_slot].active) {
             vos_window_t *w = &s_windows[s_drag_slot];
-            int16_t nx = (int16_t)(evt->x - s_drag_off_x);
-            int16_t ny = (int16_t)(evt->y - s_drag_off_y);
-            if (nx < -(w->w - 40)) nx = (int16_t)(-(w->w - 40));
-            if (nx > VOS_SCREEN_W - 40) nx = VOS_SCREEN_W - 40;
-            if (ny < 0) ny = 0;
-            if (ny > VOS_SCREEN_H - VOS_TASKBAR_H - VOS_TITLEBAR_H) {
-                ny = VOS_SCREEN_H - VOS_TASKBAR_H - VOS_TITLEBAR_H;
-            }
-            w->x = nx;
-            w->y = ny;
+            w->x = (int16_t)(evt->x - s_drag_off_x);
+            w->y = (int16_t)(evt->y - s_drag_off_y);
+            clamp_window_pos(w);
             return true;
         }
         if (s_apps_menu_open) {
-            vos_rect_t mr = apps_menu_rect();
+            vos_rect_t mr = cat_menu_rect();
             if (vos_rect_contains(mr, evt->x, evt->y)) {
-                int idx = (evt->y - (mr.y + 16)) / 18;
-                if (idx >= 0 && idx < s_app_count) s_apps_menu_sel = idx;
+                int idx = (evt->y - (mr.y + 16)) / 20;
+                if (idx >= 0 && idx < VOS_CAT_COUNT) {
+                    if (idx != s_cat_sel) {
+                        s_cat_sel = idx;
+                        s_sub_sel = 0;
+                    }
+                    s_submenu_open = true;
+                }
+                return true;
+            }
+            if (s_submenu_open) {
+                const vos_app_desc_t *cat_apps[VOS_MAX_APPS];
+                int cat_n = collect_cat_apps((vos_app_category_t)s_cat_sel, cat_apps, VOS_MAX_APPS);
+                vos_rect_t sr = sub_menu_rect(s_cat_sel, cat_n);
+                if (vos_rect_contains(sr, evt->x, evt->y)) {
+                    int idx = (evt->y - (sr.y + 3)) / 18;
+                    if (idx >= 0 && idx < cat_n) s_sub_sel = idx;
+                }
             }
             return true;
         }
@@ -311,7 +560,14 @@ bool wm_handle_event(const vos_event_t *evt) {
             /* [V OS] start button */
             if (px >= 2 && px < 54) {
                 s_apps_menu_open = !s_apps_menu_open;
+                s_submenu_open = s_apps_menu_open;
+                s_sub_sel = 0;
                 hal_beep(920, 15);
+                return true;
+            }
+            /* Clock/Timer badge click opens Timer */
+            if (px >= VOS_SCREEN_W - 36) {
+                wm_open_app("timer");
                 return true;
             }
             /* BT badge click opens Settings -> BT Mouse */
@@ -333,30 +589,48 @@ bool wm_handle_event(const vos_event_t *evt) {
             int16_t tx = 58;
             for (int i = 0; i < s_win_count; i++) {
                 int slot = s_win_order[i];
-                int16_t bw = 56;
+                int16_t bw = 54;
                 if (tx + bw > VOS_SCREEN_W - 128) break;
                 if (px >= tx && px < tx + bw) {
                     bring_to_front_slot(slot);
                     s_apps_menu_open = false;
+                    s_submenu_open = false;
                     return true;
                 }
                 tx = (int16_t)(tx + bw + 2);
             }
             s_apps_menu_open = false;
+            s_submenu_open = false;
             return true;
         }
 
-        /* 2. Apps popup menu click */
+        /* 2. Categorized Apps popup menu click */
         if (s_apps_menu_open) {
-            vos_rect_t mr = apps_menu_rect();
+            const vos_app_desc_t *cat_apps[VOS_MAX_APPS];
+            int cat_n = collect_cat_apps((vos_app_category_t)s_cat_sel, cat_apps, VOS_MAX_APPS);
+            if (s_submenu_open) {
+                vos_rect_t sr = sub_menu_rect(s_cat_sel, cat_n);
+                if (vos_rect_contains(sr, px, py)) {
+                    int idx = (py - (sr.y + 3)) / 18;
+                    if (idx >= 0 && idx < cat_n) {
+                        wm_open_app(cat_apps[idx]->id);
+                    }
+                    return true;
+                }
+            }
+            vos_rect_t mr = cat_menu_rect();
             if (vos_rect_contains(mr, px, py)) {
-                int idx = (py - (mr.y + 16)) / 18;
-                if (idx >= 0 && idx < s_app_count) {
-                    wm_open_app(s_apps[idx]->id);
+                int idx = (py - (mr.y + 16)) / 20;
+                if (idx >= 0 && idx < VOS_CAT_COUNT) {
+                    s_cat_sel = idx;
+                    s_submenu_open = true;
+                    s_sub_sel = 0;
+                    hal_beep(820, 12);
                 }
                 return true;
             }
             s_apps_menu_open = false;
+            s_submenu_open = false;
         }
 
         /* 3. Desktop right-click context menu */
@@ -394,12 +668,21 @@ bool wm_handle_event(const vos_event_t *evt) {
                 return true;
             }
 
-            /* Title bar drag */
+            /* Maximize / Restore button [□] to the left of [X] */
+            vos_rect_t max_r = { (int16_t)(w->x + w->w - 31), (int16_t)(w->y + 3), 13, 12 };
+            if (evt->button == 1 && vos_rect_contains(max_r, px, py)) {
+                wm_toggle_maximize(w);
+                return true;
+            }
+
+            /* Title bar drag (disabled while maximized) */
             vos_rect_t title_r = { (int16_t)(w->x + 2), (int16_t)(w->y + 2), (int16_t)(w->w - 4), VOS_TITLEBAR_H };
             if (evt->button == 1 && vos_rect_contains(title_r, px, py)) {
-                s_drag_slot = slot;
-                s_drag_off_x = (int16_t)(px - w->x);
-                s_drag_off_y = (int16_t)(py - w->y);
+                if (!w->maximized) {
+                    s_drag_slot = slot;
+                    s_drag_off_x = (int16_t)(px - w->x);
+                    s_drag_off_y = (int16_t)(py - w->y);
+                }
                 return true;
             }
 
@@ -449,8 +732,8 @@ static void draw_desktop(void) {
     }
 
     /* Subtle bottom-right watermark */
-    gfx_text(VOS_SCREEN_W - 118, VOS_SCREEN_H - VOS_TASKBAR_H - 22, "V OS / PicoCalc", s_theme.desktop_grid);
-    gfx_text(VOS_SCREEN_W - 118, VOS_SCREEN_H - VOS_TASKBAR_H - 12, "F1:Cur  F2:Apps", s_theme.desktop_grid);
+    gfx_text(VOS_SCREEN_W - 126, VOS_SCREEN_H - VOS_TASKBAR_H - 22, "V OS / PicoCalc", s_theme.desktop_grid);
+    gfx_text(VOS_SCREEN_W - 126, VOS_SCREEN_H - VOS_TASKBAR_H - 12, "F1:Cur  F2:Apps", s_theme.desktop_grid);
 
     /* Desktop icons */
     for (int i = 0; i < s_app_count; i++) {
@@ -474,8 +757,10 @@ static void draw_windows(void) {
         bool focused = (i == s_win_count - 1);
 
         gfx_reset_clip();
-        /* Soft drop shadow */
-        gfx_fill_rect((int16_t)(w->x + 3), (int16_t)(w->y + 3), w->w, w->h, vos_rgb(16, 20, 24));
+        /* Soft drop shadow (skip when maximized) */
+        if (!w->maximized) {
+            gfx_fill_rect((int16_t)(w->x + 3), (int16_t)(w->y + 3), w->w, w->h, vos_rgb(16, 20, 24));
+        }
 
         /* Outer raised frame */
         gfx_panel_raised(w->x, w->y, w->w, w->h, &s_theme, s_theme.window_bg);
@@ -483,11 +768,25 @@ static void draw_windows(void) {
         /* Title bar */
         vos_color_t tb = focused ? s_theme.title_active : s_theme.title_inactive;
         gfx_fill_rect((int16_t)(w->x + 2), (int16_t)(w->y + 2), (int16_t)(w->w - 4), VOS_TITLEBAR_H, tb);
-        gfx_set_clip((int16_t)(w->x + 4), (int16_t)(w->y + 2), (int16_t)(w->w - 22), VOS_TITLEBAR_H);
+        gfx_set_clip((int16_t)(w->x + 4), (int16_t)(w->y + 2), (int16_t)(w->w - 38), VOS_TITLEBAR_H);
         gfx_text((int16_t)(w->x + 6), (int16_t)(w->y + 6), w->title, s_theme.title_text);
 
-        /* Close [X] button */
+        /* Maximize / Restore [□] button */
         gfx_reset_clip();
+        int16_t mx = (int16_t)(w->x + w->w - 31);
+        int16_t my = (int16_t)(w->y + 3);
+        gfx_button(mx, my, 13, 12, "", &s_theme, false, false);
+        if (w->maximized) {
+            /* Cascaded double-square restore glyph */
+            gfx_draw_rect((int16_t)(mx + 4), (int16_t)(my + 2), 6, 5, s_theme.text);
+            gfx_fill_rect((int16_t)(mx + 3), (int16_t)(my + 5), 6, 5, s_theme.panel_bg);
+            gfx_draw_rect((int16_t)(mx + 3), (int16_t)(my + 5), 6, 5, s_theme.text);
+        } else {
+            gfx_draw_rect((int16_t)(mx + 3), (int16_t)(my + 3), 7, 6, s_theme.text);
+            gfx_hline((int16_t)(mx + 3), (int16_t)(my + 4), 7, s_theme.text);
+        }
+
+        /* Close [X] button */
         gfx_button((int16_t)(w->x + w->w - 16), (int16_t)(w->y + 3), 13, 12, "X", &s_theme, false, false);
 
         /* Client area */
@@ -524,13 +823,15 @@ static void draw_taskbar(void) {
         tx = (int16_t)(tx + bw + 2);
     }
 
-    /* Status tray: [BT] [CUR/KEY] [BAT%] [MM:SS] */
+    /* Status tray: [BT] [CUR/KEY] [BAT%] [MM:SS or TMR] */
     vos_bt_state_t bts = vos_bt_mouse_state();
     bool bt_on = (bts == VOS_BT_CONNECTED);
+    bool bt_scan = (bts == VOS_BT_SCANNING) && (((hal_millis() / 500u) & 1u) == 0);
     gfx_panel_sunken(VOS_SCREEN_W - 124, (int16_t)(ty + 3), 20, VOS_TASKBAR_H - 6, &s_theme,
-                     bt_on ? s_theme.accent : s_theme.panel_bg);
+                     (bt_on || bt_scan) ? s_theme.accent : s_theme.panel_bg);
     gfx_text_centered(VOS_SCREEN_W - 124, (int16_t)(ty + 3), 20, VOS_TASKBAR_H - 6,
-                      "BT", bt_on ? s_theme.title_text : s_theme.text_dim);
+                      "BT", (bt_on || bt_scan) ? s_theme.title_text : s_theme.text_dim);
+
     bool cursor_mode = false;
     hal_get_pointer(NULL, NULL, &cursor_mode);
     gfx_panel_sunken(VOS_SCREEN_W - 102, (int16_t)(ty + 3), 28, VOS_TASKBAR_H - 6, &s_theme,
@@ -551,31 +852,69 @@ static void draw_taskbar(void) {
     gfx_panel_sunken(VOS_SCREEN_W - 72, (int16_t)(ty + 3), 34, VOS_TASKBAR_H - 6, &s_theme, s_theme.panel_bg);
     gfx_text_centered(VOS_SCREEN_W - 72, (int16_t)(ty + 3), 34, VOS_TASKBAR_H - 6, bat_buf, s_theme.text);
 
-    uint32_t secs = hal_millis() / 1000u;
-    char clk_buf[8];
-    snprintf(clk_buf, sizeof(clk_buf), "%02u:%02u", (unsigned)((secs / 60u) % 60u), (unsigned)(secs % 60u));
-    gfx_panel_sunken(VOS_SCREEN_W - 36, (int16_t)(ty + 3), 34, VOS_TASKBAR_H - 6, &s_theme, s_theme.panel_bg);
-    gfx_text_centered(VOS_SCREEN_W - 36, (int16_t)(ty + 3), 34, VOS_TASKBAR_H - 6, clk_buf, s_theme.text);
+    char clk_buf[12];
+    vos_color_t clk_bg = s_theme.panel_bg;
+    vos_color_t clk_fg = s_theme.text;
+    if (s_timer_badge[0]) {
+        snprintf(clk_buf, sizeof(clk_buf), "%.5s", s_timer_badge);
+        if (s_timer_alerting && (((hal_millis() / 500u) & 1u) == 0)) {
+            clk_bg = s_theme.danger;
+            clk_fg = s_theme.title_text;
+        } else {
+            clk_bg = s_theme.accent;
+            clk_fg = s_theme.title_text;
+        }
+    } else {
+        uint32_t secs = hal_millis() / 1000u;
+        snprintf(clk_buf, sizeof(clk_buf), "%02u:%02u", (unsigned)((secs / 60u) % 60u), (unsigned)(secs % 60u));
+    }
+    gfx_panel_sunken(VOS_SCREEN_W - 36, (int16_t)(ty + 3), 34, VOS_TASKBAR_H - 6, &s_theme, clk_bg);
+    gfx_text_centered(VOS_SCREEN_W - 36, (int16_t)(ty + 3), 34, VOS_TASKBAR_H - 6, clk_buf, clk_fg);
 }
 
 static void draw_menus(void) {
     gfx_reset_clip();
 
     if (s_apps_menu_open) {
-        vos_rect_t mr = apps_menu_rect();
+        vos_rect_t mr = cat_menu_rect();
+        gfx_fill_rect((int16_t)(mr.x + 3), (int16_t)(mr.y + 3), mr.w, mr.h, vos_rgb(14, 18, 22));
         gfx_panel_raised(mr.x, mr.y, mr.w, mr.h, &s_theme, s_theme.panel_bg);
         gfx_fill_rect((int16_t)(mr.x + 2), (int16_t)(mr.y + 2), (int16_t)(mr.w - 4), 13, s_theme.title_active);
         gfx_text((int16_t)(mr.x + 6), (int16_t)(mr.y + 5), "V OS Apps", s_theme.title_text);
 
-        for (int i = 0; i < s_app_count; i++) {
-            int16_t iy = (int16_t)(mr.y + 16 + i * 18);
-            bool sel = (i == s_apps_menu_sel);
+        for (int i = 0; i < VOS_CAT_COUNT; i++) {
+            int16_t iy = (int16_t)(mr.y + 16 + i * 20);
+            bool sel = (i == s_cat_sel);
             if (sel) {
-                gfx_fill_rect((int16_t)(mr.x + 3), iy, (int16_t)(mr.w - 6), 17, s_theme.accent);
+                gfx_fill_rect((int16_t)(mr.x + 3), iy, (int16_t)(mr.w - 6), 19, s_theme.accent);
             }
-            char line[24];
-            snprintf(line, sizeof(line), "[%s] %.12s", cat_tag(s_apps[i]->category), s_apps[i]->name);
-            gfx_text((int16_t)(mr.x + 7), (int16_t)(iy + 5), line, sel ? s_theme.title_text : s_theme.text);
+            char line[20];
+            snprintf(line, sizeof(line), "%-9s >", CAT_NAMES[i]);
+            gfx_text((int16_t)(mr.x + 7), (int16_t)(iy + 6), line, sel ? s_theme.title_text : s_theme.text);
+        }
+
+        if (s_submenu_open) {
+            const vos_app_desc_t *cat_apps[VOS_MAX_APPS];
+            int cat_n = collect_cat_apps((vos_app_category_t)s_cat_sel, cat_apps, VOS_MAX_APPS);
+            vos_rect_t sr = sub_menu_rect(s_cat_sel, cat_n);
+            gfx_fill_rect((int16_t)(sr.x + 3), (int16_t)(sr.y + 3), sr.w, sr.h, vos_rgb(14, 18, 22));
+            gfx_panel_raised(sr.x, sr.y, sr.w, sr.h, &s_theme, s_theme.panel_bg);
+
+            if (cat_n == 0) {
+                gfx_text((int16_t)(sr.x + 8), (int16_t)(sr.y + 7), "(None yet)", s_theme.text_dim);
+            } else {
+                if (s_sub_sel >= cat_n) s_sub_sel = cat_n - 1;
+                for (int i = 0; i < cat_n; i++) {
+                    int16_t iy = (int16_t)(sr.y + 3 + i * 18);
+                    bool sel = (i == s_sub_sel);
+                    if (sel) {
+                        gfx_fill_rect((int16_t)(sr.x + 3), iy, (int16_t)(sr.w - 6), 17, s_theme.accent);
+                    }
+                    char line[20];
+                    snprintf(line, sizeof(line), "%.14s", cat_apps[i]->name);
+                    gfx_text((int16_t)(sr.x + 7), (int16_t)(iy + 5), line, sel ? s_theme.title_text : s_theme.text);
+                }
+            }
         }
     }
 
@@ -593,10 +932,18 @@ void wm_render(void) {
     draw_windows();
     draw_taskbar();
     draw_menus();
+    modal_render(&s_theme);
 
     int16_t px = 0, py = 0;
     bool cm = false;
     hal_get_pointer(&px, &py, &cm);
     gfx_reset_clip();
     gfx_draw_cursor(px, py, cm);
+
+    s_dirty = false;
+    s_last_half_sec = hal_millis() / 500u;
+    s_last_px = px;
+    s_last_py = py;
+    s_last_cm = cm;
+    s_last_bt = vos_bt_mouse_state();
 }

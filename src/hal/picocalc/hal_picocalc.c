@@ -141,12 +141,11 @@ bool hal_poll_event(vos_event_t *evt) {
     }
     s_bt_was_connected = bt_conn;
 
-    /* Drain Bluetooth HID mouse movement & button edges */
+    /* Drain Bluetooth HID mouse movement, wheel & button edges */
     int16_t bdx = 0, bdy = 0;
     int8_t bwheel = 0;
     uint8_t bbtns = 0;
     if (vos_bt_mouse_poll_delta(&bdx, &bdy, &bwheel, &bbtns)) {
-        (void)bwheel;
         if (bdx != 0 || bdy != 0) {
             int nx = (int)s_ptr_x + (int)bdx;
             int ny = (int)s_ptr_y + (int)bdy;
@@ -168,6 +167,24 @@ bool hal_poll_event(vos_event_t *evt) {
             evt->x = s_ptr_x;
             evt->y = s_ptr_y;
             evt->button = btn_num;
+            evt->mods = s_mods;
+            if (bwheel != 0) {
+                memset(&s_pending_evt, 0, sizeof(s_pending_evt));
+                s_pending_evt.type = VOS_EVT_MOUSE_WHEEL;
+                s_pending_evt.x = s_ptr_x;
+                s_pending_evt.y = s_ptr_y;
+                s_pending_evt.wheel = bwheel;
+                s_pending_evt.mods = s_mods;
+                s_has_pending_evt = true;
+            }
+            return true;
+        }
+        if (bwheel != 0) {
+            memset(evt, 0, sizeof(*evt));
+            evt->type = VOS_EVT_MOUSE_WHEEL;
+            evt->x = s_ptr_x;
+            evt->y = s_ptr_y;
+            evt->wheel = bwheel;
             evt->mods = s_mods;
             return true;
         }

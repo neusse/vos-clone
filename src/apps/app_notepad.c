@@ -1,6 +1,7 @@
 #include "apps/apps.h"
 #include "core/vos_fs.h"
 #include "gui/gfx.h"
+#include "gui/modal.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -11,6 +12,7 @@ typedef struct {
     char path[VOS_FS_MAX_PATH];
     char buf[NOTEPAD_MAX_LEN];
     size_t len;
+    int scroll_line;
     char status[24];
 } notepad_state_t;
 
@@ -27,6 +29,7 @@ static void notepad_init_default(void) {
              "- Alt+Tab: Switch Win\n"
              "\nClick Save to write SD.");
     s_notepad.len = strlen(s_notepad.buf);
+    s_notepad.scroll_line = 0;
     s_notepad.status[0] = '\0';
     s_notepad_inited = true;
 }
@@ -36,6 +39,7 @@ void app_notepad_open_file(const char *path) {
     snprintf(s_notepad.path, sizeof(s_notepad.path), "%s", path);
     s_notepad.buf[0] = '\0';
     s_notepad.len = 0;
+    s_notepad.scroll_line = 0;
     s_notepad_inited = true;
 
     if (!vos_fs_is_mounted()) {
@@ -80,6 +84,18 @@ static void notepad_save(notepad_state_t *n) {
     hal_beep(260, 40);
 }
 
+static void notepad_modal_open_cb(const char *path, void *ctx) {
+    (void)ctx;
+    app_notepad_open_file(path);
+}
+
+static void notepad_modal_save_cb(const char *path, void *ctx) {
+    notepad_state_t *n = (notepad_state_t *)ctx;
+    if (!n || !path || !path[0]) return;
+    snprintf(n->path, sizeof(n->path), "%s", path);
+    notepad_save(n);
+}
+
 static void notepad_open(vos_window_t *win) {
     if (!s_notepad_inited) {
         notepad_init_default();
@@ -90,18 +106,19 @@ static void notepad_open(vos_window_t *win) {
 static void notepad_draw(vos_window_t *win, int16_t cx, int16_t cy, int16_t cw, int16_t ch, const vos_theme_t *th) {
     notepad_state_t *n = (notepad_state_t *)win->user_data;
 
-    /* Status & Save/Clear buttons */
+    /* Status & Open/Save/SaveAs buttons */
     const char *base = strrchr(n->path, '/');
     base = base ? base + 1 : n->path;
-    char hdr[48];
+    char hdr[32];
     if (n->status[0]) {
-        snprintf(hdr, sizeof(hdr), "%.10s [%.10s]", base, n->status);
+        snprintf(hdr, sizeof(hdr), "%.7s [%.5s]", base, n->status);
     } else {
-        snprintf(hdr, sizeof(hdr), "%.14s", base);
+        snprintf(hdr, sizeof(hdr), "%.11s", base);
     }
     gfx_text((int16_t)(cx + 4), (int16_t)(cy + 3), hdr, th->text_dim);
-    gfx_button((int16_t)(cx + cw - 88), (int16_t)(cy + 1), 40, 14, "Save", th, false, false);
-    gfx_button((int16_t)(cx + cw - 44), (int16_t)(cy + 1), 40, 14, "Clr", th, false, false);
+    gfx_button((int16_t)(cx + cw - 122), (int16_t)(cy + 1), 38, 14, "Open", th, false, false);
+    gfx_button((int16_t)(cx + cw - 82),  (int16_t)(cy + 1), 38, 14, "Save", th, false, false);
+    gfx_button((int16_t)(cx + cw - 42),  (int16_t)(cy + 1), 38, 14, "As..", th, false, false);
 
     /* Text canvas */
     int16_t ex = (int16_t)(cx + 4);
@@ -113,24 +130,27 @@ static void notepad_draw(vos_window_t *win, int16_t cx, int16_t cy, int16_t cw, 
     int max_cols = (ew - 8) / 8;
     if (max_cols < 1) max_cols = 1;
     int col = 0;
+    int line = 0;
     int16_t tx = (int16_t)(ex + 4);
-    int16_t ty = (int16_t)(ey + 4);
+    int16_t ty = (int16_t)(ey + 4 - n->scroll_line * 10);
 
     for (size_t i = 0; i < n->len; i++) {
         char c = n->buf[i];
         if (c == '\r') continue;
         if (c == '\n') {
             col = 0;
+            line++;
             tx = (int16_t)(ex + 4);
-            ty = (int16_t)(ty + 10);
+            ty = (int16_t)(ey + 4 + (line - n->scroll_line) * 10);
             continue;
         }
         if (col >= max_cols) {
             col = 0;
+            line++;
             tx = (int16_t)(ex + 4);
-            ty = (int16_t)(ty + 10);
+            ty = (int16_t)(ey + 4 + (line - n->scroll_line) * 10);
         }
-        if (ty + 8 <= ey + eh - 2) {
+        if (ty >= ey + 2 && ty + 8 <= ey + eh - 2) {
             gfx_char(tx, ty, c, th->field_text);
         }
         tx = (int16_t)(tx + 8);
@@ -138,7 +158,7 @@ static void notepad_draw(vos_window_t *win, int16_t cx, int16_t cy, int16_t cw, 
     }
 
     /* Blinking text caret */
-    if (((hal_millis() / 450u) & 1u) == 0 && ty + 8 <= ey + eh - 2) {
+    if (((hal_millis() / 450u) & 1u) == 0 && ty >= ey + 2 && ty + 8 <= ey + eh - 2) {
         gfx_fill_rect(tx, ty, 2, 8, th->accent);
     }
 }
@@ -147,22 +167,50 @@ static void notepad_event(vos_window_t *win, const vos_event_t *evt, int16_t cx,
     (void)ch;
     notepad_state_t *n = (notepad_state_t *)win->user_data;
 
+    if (evt->type == VOS_EVT_MOUSE_WHEEL) {
+        n->scroll_line += (evt->wheel > 0) ? -2 : 2;
+        if (n->scroll_line < 0) n->scroll_line = 0;
+        return;
+    }
+
     if (evt->type == VOS_EVT_MOUSE_DOWN && evt->button == 1) {
-        vos_rect_t r_save = { (int16_t)(cx + cw - 88), (int16_t)(cy + 1), 40, 14 };
-        vos_rect_t r_clr  = { (int16_t)(cx + cw - 44), (int16_t)(cy + 1), 40, 14 };
+        vos_rect_t r_open = { (int16_t)(cx + cw - 122), (int16_t)(cy + 1), 38, 14 };
+        vos_rect_t r_save = { (int16_t)(cx + cw - 82),  (int16_t)(cy + 1), 38, 14 };
+        vos_rect_t r_as   = { (int16_t)(cx + cw - 42),  (int16_t)(cy + 1), 38, 14 };
+        if (vos_rect_contains(r_open, evt->x, evt->y)) {
+            modal_open_file("Open Note", "/Notes", NULL, notepad_modal_open_cb, n);
+            return;
+        }
         if (vos_rect_contains(r_save, evt->x, evt->y)) {
             notepad_save(n);
             return;
         }
-        if (vos_rect_contains(r_clr, evt->x, evt->y)) {
-            n->buf[0] = '\0';
-            n->len = 0;
-            n->status[0] = '\0';
-            hal_beep(660, 15);
+        if (vos_rect_contains(r_as, evt->x, evt->y)) {
+            const char *base = strrchr(n->path, '/');
+            modal_save_file("Save Note As", "/Notes", base ? base + 1 : "note.txt", notepad_modal_save_cb, n);
+            return;
         }
     } else if (evt->type == VOS_EVT_KEY_DOWN) {
+        if ((evt->mods & 0x02u) && (evt->key == 'o' || evt->key == 'O')) {
+            modal_open_file("Open Note", "/Notes", NULL, notepad_modal_open_cb, n);
+            return;
+        }
         if ((evt->mods & 0x02u) && (evt->key == 's' || evt->key == 'S')) {
-            notepad_save(n);
+            if (evt->mods & 0x01u) {
+                const char *base = strrchr(n->path, '/');
+                modal_save_file("Save Note As", "/Notes", base ? base + 1 : "note.txt", notepad_modal_save_cb, n);
+            } else {
+                notepad_save(n);
+            }
+            return;
+        }
+        if (evt->key == VOS_KEY_PGUP) {
+            n->scroll_line -= 5;
+            if (n->scroll_line < 0) n->scroll_line = 0;
+            return;
+        }
+        if (evt->key == VOS_KEY_PGDN) {
+            n->scroll_line += 5;
             return;
         }
         if (evt->key == VOS_KEY_BACKSPACE) {
