@@ -104,6 +104,9 @@ static void files_activate_selected(files_state_t *fs) {
         if (nlen >= 3 && strcmp(e->name + nlen - 3, ".vs") == 0) {
             app_vscript_open_file(target, true);
             wm_open_app("vscript");
+        } else if (nlen >= 3 && strcmp(e->name + nlen - 3, ".sh") == 0) {
+            app_sheet_open_file(target);
+            wm_open_app("sheet");
         } else {
             app_notepad_open_file(target);
             wm_open_app("notepad");

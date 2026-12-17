@@ -8,3 +8,4 @@ cmake -S "${SCRIPT_DIR}" -B "${BUILD_DIR}" -DVOS_TARGET_TESTS=ON
 cmake --build "${BUILD_DIR}" -j"$(nproc)"
 "${BUILD_DIR}/vos_tests"
 "${BUILD_DIR}/vos_vscript_tests"
+"${BUILD_DIR}/vos_sheet_tests"

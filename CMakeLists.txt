@@ -27,6 +27,17 @@ if(VOS_TARGET_TESTS)
     target_compile_definitions(vos_vscript_tests PRIVATE VOS_SIM=1 VOS_TESTS=1)
     target_compile_options(vos_vscript_tests PRIVATE -Wall -Wextra -Werror -O2)
     target_link_libraries(vos_vscript_tests PRIVATE m)
+
+    add_executable(vos_sheet_tests
+        tests/test_sheet.c
+        src/core/vos_sheet.c
+        src/core/vos_fs_common.c
+        src/hal/sim_sdl2/hal_fs_sim.c
+    )
+    target_include_directories(vos_sheet_tests PRIVATE src)
+    target_compile_definitions(vos_sheet_tests PRIVATE VOS_SIM=1 VOS_TESTS=1)
+    target_compile_options(vos_sheet_tests PRIVATE -Wall -Wextra -Werror -O2)
+    target_link_libraries(vos_sheet_tests PRIVATE m)
 elseif(VOS_TARGET_SIM)
     project(vos_sim C)
     set(CMAKE_C_STANDARD 11)
@@ -39,6 +50,7 @@ elseif(VOS_TARGET_SIM)
         src/main.c
         src/core/vos_fs_common.c
         src/core/vos_config.c
+        src/core/vos_sheet.c
         src/hal/sim_sdl2/hal_sim.c
         src/hal/sim_sdl2/hal_fs_sim.c
         src/gui/gfx.c
@@ -46,6 +58,7 @@ elseif(VOS_TARGET_SIM)
         src/apps/app_sysinfo.c
         src/apps/app_files.c
         src/apps/app_vscript.c
+        src/apps/app_sheet.c
         src/apps/app_calc.c
         src/apps/app_mines.c
         src/apps/app_notepad.c
@@ -87,6 +100,7 @@ else()
         src/main.c
         src/core/vos_fs_common.c
         src/core/vos_config.c
+        src/core/vos_sheet.c
         src/hal/picocalc/picocalc_psram.c
         src/hal/picocalc/picocalc_display.c
         src/hal/picocalc/picocalc_keyboard.c
@@ -99,6 +113,7 @@ else()
         src/apps/app_sysinfo.c
         src/apps/app_files.c
         src/apps/app_vscript.c
+        src/apps/app_sheet.c
         src/apps/app_calc.c
         src/apps/app_mines.c
         src/apps/app_notepad.c

@@ -27,6 +27,7 @@ int main(void) {
     wm_register_app(app_sysinfo_desc());
     wm_register_app(app_files_desc());
     wm_register_app(app_vscript_desc());
+    wm_register_app(app_sheet_desc());
     wm_register_app(app_calc_desc());
     wm_register_app(app_mines_desc());
     wm_register_app(app_notepad_desc());
