@@ -1,0 +1,9 @@
+build-sim/
+build-picocalc/
+.vscode/
+*.uf2
+*.elf
+*.bin
+*.hex
+*.dis
+*.map
