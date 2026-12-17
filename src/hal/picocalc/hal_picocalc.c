@@ -37,6 +37,8 @@ static uint8_t s_mods = 0;
 static int s_bat_pct = -1;
 static bool s_bat_chg = false;
 static uint32_t s_last_bat_ms = 0;
+static uint32_t s_last_kbd_poll_ms = 0;
+static bool s_kbd_drain_active = false;
 static uint16_t s_last_raw_key = 0;
 
 /* Pending synthetic event (e.g., mouse-up after virtual click) */
@@ -125,11 +127,21 @@ bool hal_poll_event(vos_event_t *evt) {
         return true;
     }
 
+    /* Pace I2C1 polls to 50 ms (matching KEYBOARD_POLL_MS in working southbridge driver)
+     * so the STM32 Southbridge is not starved of CPU time to scan its key matrix.
+     * Once a key is dequeued, immediately drain any remaining FIFO entries. */
+    if (!s_kbd_drain_active && (now - s_last_kbd_poll_ms < 50u)) {
+        return false;
+    }
+    s_last_kbd_poll_ms = now;
+
     uint8_t state = 0;
     uint8_t code = 0;
     if (!picocalc_keyboard_poll_raw(&state, &code)) {
+        s_kbd_drain_active = false;
         return false;
     }
+    s_kbd_drain_active = true;
 
     s_last_raw_key = (uint16_t)(((uint16_t)state << 8) | code);
 
@@ -146,6 +158,15 @@ bool hal_poll_event(vos_event_t *evt) {
     if (code == 0xA1) {
         if (is_down) s_mods |= 0x04u; else s_mods &= (uint8_t)~0x04u;
         return false;
+    }
+    if (code == 0xC1) {
+        /* Caps Lock handled internally by Southbridge */
+        return false;
+    }
+
+    /* Apply Shift uppercase for letters (matches working keyboard.c) */
+    if ((s_mods & 0x01u) && code >= 'a' && code <= 'z') {
+        code = (uint8_t)(code - 'a' + 'A');
     }
 
     uint16_t key = map_picocalc_key(code);

@@ -40,7 +40,7 @@ typedef enum {
     VOS_KEY_F7        = 0x87,
     VOS_KEY_F8        = 0x88,
     VOS_KEY_F9        = 0x89,
-    VOS_KEY_F10       = 0x8A
+    VOS_KEY_F10       = 0x90
 } vos_key_t;
 
 typedef enum {
