@@ -80,8 +80,8 @@ void picocalc_display_init(void) {
 
     lcd_cmd_u8(0xB4, 0x01); /* Display Inversion Control */
     {
-        const uint8_t b6[] = { 0x80, 0x02, 0x3B };
-        lcd_cmd_data(0xB6, b6, sizeof(b6)); /* Display Function Control */
+        const uint8_t b6[] = { 0x02, 0x02, 0x3B };
+        lcd_cmd_data(0xB6, b6, sizeof(b6)); /* Display Function Control (GRAM mode) */
     }
     {
         const uint8_t e8[] = { 0x40, 0x8A, 0x00, 0x00, 0x29, 0x19, 0xA5, 0x33 };

@@ -11,7 +11,7 @@
 #define PICOCALC_LCD_CS_PIN     13
 #define PICOCALC_LCD_DC_PIN     14
 #define PICOCALC_LCD_RST_PIN    15
-#define PICOCALC_LCD_BAUDRATE   (40 * 1000 * 1000)
+#define PICOCALC_LCD_BAUDRATE   (25 * 1000 * 1000)
 
 /* Keyboard / PMU STM32F103 southbridge (I2C1, address 0x1F) */
 #define PICOCALC_KBD_I2C        i2c1

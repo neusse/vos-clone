@@ -2,6 +2,7 @@
 #include "picocalc_pins.h"
 #include "pico/stdlib.h"
 
+#include <stdio.h>
 #include <string.h>
 
 /* Driver functions */
@@ -64,10 +65,10 @@ static uint16_t map_picocalc_key(uint8_t code) {
 }
 
 bool hal_init(void) {
-    stdio_init_all();
+    /* Initialize 8MB QMI PSRAM BEFORE enabling USB/interrupts */
+    size_t psram_sz = picocalc_psram_init();
 
-    /* Initialize 8MB QMI PSRAM on Pimoroni Pico Plus 2 W */
-    picocalc_psram_init();
+    stdio_init_all();
 
     /* Initialize PicoCalc hardware */
     picocalc_display_init();
@@ -81,6 +82,8 @@ bool hal_init(void) {
     /* Initial battery sample */
     picocalc_read_battery(&s_bat_pct, &s_bat_chg);
     s_last_bat_ms = hal_millis();
+
+    printf("V OS boot OK: PSRAM=%u bytes, bat=%d%%\n", (unsigned)psram_sz, s_bat_pct);
 
     /* Startup chime */
     picocalc_audio_beep(880, 45);

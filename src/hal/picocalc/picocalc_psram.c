@@ -69,10 +69,15 @@ size_t __no_inline_not_in_flash_func(picocalc_psram_init)(void) {
         tight_loop_contents();
     }
 
-    const uint8_t cmds[3] = { 0x66u, 0x99u, 0x35u };
-    for (size_t i = 0; i < 3; i++) {
+    for (uint8_t i = 0; i < 3; i++) {
         qmi_hw->direct_csr |= QMI_DIRECT_CSR_ASSERT_CS1N_BITS;
-        qmi_hw->direct_tx = cmds[i];
+        if (i == 0) {
+            qmi_hw->direct_tx = 0x66u;
+        } else if (i == 1) {
+            qmi_hw->direct_tx = 0x99u;
+        } else {
+            qmi_hw->direct_tx = 0x35u;
+        }
         while ((qmi_hw->direct_csr & QMI_DIRECT_CSR_BUSY_BITS) != 0) {
             tight_loop_contents();
         }
