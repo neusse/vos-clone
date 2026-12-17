@@ -1,6 +1,7 @@
 #include "hal/hal.h"
 #include "core/vos_fs.h"
 #include "core/vos_config.h"
+#include "core/vos_net.h"
 #include "gui/wm.h"
 #include "apps/apps.h"
 
@@ -17,6 +18,14 @@ int main(void) {
 
     vos_config_t cfg;
     (void)vos_config_load(&cfg);
+
+    /* Apply persisted NTP/clock settings and auto-connect saved Wi-Fi in background */
+    vos_net_set_tz_offset(cfg.tz_offset_hours);
+    vos_net_set_clock_24h(cfg.clock_24h);
+    vos_net_set_ntp_server(cfg.ntp_server);
+    if (cfg.wifi_ssid[0]) {
+        (void)vos_net_connect(cfg.wifi_ssid, cfg.wifi_pass);
+    }
 
     wm_init();
     wm_set_theme(cfg.theme_index);
@@ -45,6 +54,7 @@ int main(void) {
 
     while (running) {
         vos_fs_poll();
+        vos_net_poll();
         app_timer_tick();
 
         vos_event_t evt;

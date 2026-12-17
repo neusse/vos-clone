@@ -1,5 +1,6 @@
 #include "hal/hal.h"
 #include "core/vos_bt_mouse.h"
+#include "core/vos_net.h"
 
 #include <SDL.h>
 #include <math.h>
@@ -139,6 +140,7 @@ bool hal_init(void) {
     s_sim_psram_offset = 0;
 
     vos_bt_mouse_init();
+    vos_net_init();
     memset(s_framebuffer, 0, sizeof(s_framebuffer));
     return true;
 }

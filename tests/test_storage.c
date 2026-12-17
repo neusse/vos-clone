@@ -1,5 +1,6 @@
 #include "core/vos_fs.h"
 #include "core/vos_config.h"
+#include "core/vos_net.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -195,9 +196,12 @@ static void test_config_defaults_save_load_and_clamping(void) {
     cfg.backlight = 144;
     cfg.sound_enabled = false;
     cfg.cursor_mode = true;
+    cfg.tz_offset_hours = -8;
+    cfg.clock_24h = false;
     snprintf(cfg.startup_app, sizeof(cfg.startup_app), "/Apps/counter.vs");
     snprintf(cfg.wifi_ssid, sizeof(cfg.wifi_ssid), "MyHomeWiFi");
     snprintf(cfg.wifi_pass, sizeof(cfg.wifi_pass), "secret=123");
+    snprintf(cfg.ntp_server, sizeof(cfg.ntp_server), "time.cloudflare.com");
     ASSERT_EQ_INT(VOS_FS_OK, vos_config_save(&cfg));
 
     vos_config_t loaded;
@@ -206,9 +210,12 @@ static void test_config_defaults_save_load_and_clamping(void) {
     ASSERT_EQ_INT(144, loaded.backlight);
     ASSERT_TRUE(!loaded.sound_enabled);
     ASSERT_TRUE(loaded.cursor_mode);
+    ASSERT_EQ_INT(-8, (int)loaded.tz_offset_hours);
+    ASSERT_TRUE(!loaded.clock_24h);
     ASSERT_EQ_STR("/Apps/counter.vs", loaded.startup_app);
     ASSERT_EQ_STR("MyHomeWiFi", loaded.wifi_ssid);
     ASSERT_EQ_STR("secret=123", loaded.wifi_pass);
+    ASSERT_EQ_STR("time.cloudflare.com", loaded.ntp_server);
 
     /* Hand-edited INI with comments, whitespace, unknown keys, and out-of-range values */
     const char *raw_ini =
@@ -216,6 +223,7 @@ static void test_config_defaults_save_load_and_clamping(void) {
         "  theme = 99 \n"
         "backlight = 5\n"
         "sound = 1\n"
+        "tz_offset = -99\n"
         "unknown_key = hello\n";
     vos_file_t *f = NULL;
     size_t n = 0;
@@ -226,9 +234,56 @@ static void test_config_defaults_save_load_and_clamping(void) {
     ASSERT_EQ_INT(VOS_FS_OK, vos_config_load(&loaded));
     ASSERT_EQ_INT(3, loaded.theme_index);  /* clamped to max valid theme index (VOS_THEME_COUNT-1) */
     ASSERT_EQ_INT(20, loaded.backlight);   /* clamped to safe minimum 20 */
+    ASSERT_EQ_INT(-12, (int)loaded.tz_offset_hours); /* clamped to UTC-12 */
     ASSERT_TRUE(loaded.sound_enabled);
 
     cleanup_temp_root();
+}
+
+static void test_ntp_parser_calendar_and_fattime(void) {
+    /* 2024-02-29 23:45:10 UTC (leap day!) = Unix 1709250310 */
+    const int64_t leap_epoch = 1709250310;
+    vos_datetime_t dt;
+    vos_time_epoch_to_datetime(leap_epoch, &dt);
+    ASSERT_EQ_INT(2024, dt.year);
+    ASSERT_EQ_INT(2, dt.month);
+    ASSERT_EQ_INT(29, dt.day);
+    ASSERT_EQ_INT(23, dt.hour);
+    ASSERT_EQ_INT(45, dt.min);
+    ASSERT_EQ_INT(10, dt.sec);
+    ASSERT_EQ_INT(4, dt.wday); /* Thursday */
+
+    /* Check FatFs packed timestamp */
+    uint32_t fat = vos_time_fat_timestamp_from_dt(&dt);
+    ASSERT_EQ_INT(2024 - 1980, (int)((fat >> 25) & 0x7Fu));
+    ASSERT_EQ_INT(2,  (int)((fat >> 21) & 0x0Fu));
+    ASSERT_EQ_INT(29, (int)((fat >> 16) & 0x1Fu));
+    ASSERT_EQ_INT(23, (int)((fat >> 11) & 0x1Fu));
+    ASSERT_EQ_INT(45, (int)((fat >> 5)  & 0x3Fu));
+    ASSERT_EQ_INT(5,  (int)(fat & 0x1Fu)); /* 10 / 2 */
+
+    /* Valid 48-byte NTP server response for leap_epoch */
+    uint8_t pkt[48];
+    memset(pkt, 0, sizeof(pkt));
+    pkt[0] = (0u << 6) | (4u << 3) | 4u; /* LI=0, VN=4, Mode=4 (server) */
+    pkt[1] = 2u;                         /* Stratum 2 */
+    uint32_t ntp_sec = (uint32_t)((uint64_t)leap_epoch + 2208988800ULL);
+    pkt[40] = (uint8_t)(ntp_sec >> 24);
+    pkt[41] = (uint8_t)(ntp_sec >> 16);
+    pkt[42] = (uint8_t)(ntp_sec >> 8);
+    pkt[43] = (uint8_t)(ntp_sec & 0xFFu);
+
+    int64_t parsed = 0;
+    ASSERT_TRUE(vos_ntp_parse_packet(pkt, sizeof(pkt), &parsed));
+    ASSERT_EQ_INT((int)leap_epoch, (int)parsed);
+
+    /* Reject Kiss-o'-Death (stratum 0), truncated packet, and client mode */
+    pkt[1] = 0u;
+    ASSERT_TRUE(!vos_ntp_parse_packet(pkt, sizeof(pkt), &parsed));
+    pkt[1] = 2u;
+    ASSERT_TRUE(!vos_ntp_parse_packet(pkt, 40, &parsed));
+    pkt[0] = 0x1Bu; /* Mode=3 (client) */
+    ASSERT_TRUE(!vos_ntp_parse_packet(pkt, sizeof(pkt), &parsed));
 }
 
 int main(void) {
@@ -238,6 +293,7 @@ int main(void) {
     RUN_TEST(test_mount_and_ensure_storage_root_layout);
     RUN_TEST(test_file_write_read_seek_rename_remove_and_lfn);
     RUN_TEST(test_config_defaults_save_load_and_clamping);
+    RUN_TEST(test_ntp_parser_calendar_and_fattime);
 
     printf("\nResult: %d/%d passed\n", s_tests_run - s_tests_failed, s_tests_run);
     return (s_tests_failed == 0) ? 0 : 1;

@@ -1,5 +1,6 @@
 #include "apps/apps.h"
 #include "core/vos_fs.h"
+#include "core/vos_net.h"
 #include "gui/gfx.h"
 
 #include <stdio.h>
@@ -49,9 +50,20 @@ static void sysinfo_draw(vos_window_t *win, int16_t cx, int16_t cy, int16_t cw, 
     gfx_text(x, y, line, th->text);
     y = (int16_t)(y + 13);
 
-    snprintf(line, sizeof(line), "Uptime: %u s", (unsigned)(hal_millis() / 1000u));
-    gfx_text(x, y, line, th->text_dim);
-    y = (int16_t)(y + 16);
+    vos_datetime_t dt;
+    if (vos_time_get_local(&dt)) {
+        snprintf(line, sizeof(line), "RTC   : %04d-%02d-%02d %02d:%02d",
+                 dt.year, dt.month, dt.day, dt.hour, dt.min);
+        gfx_text(x, y, line, th->accent);
+    } else {
+        snprintf(line, sizeof(line), "Uptime: %u s (no NTP)", (unsigned)(hal_millis() / 1000u));
+        gfx_text(x, y, line, th->text_dim);
+    }
+    y = (int16_t)(y + 13);
+
+    snprintf(line, sizeof(line), "Wi-Fi : %.20s", vos_net_status_text());
+    gfx_text(x, y, line, vos_net_wifi_state() == VOS_WIFI_CONNECTED ? th->accent : th->text_dim);
+    y = (int16_t)(y + 15);
 
     /* Quick hardware test buttons */
     gfx_button(x, y, 64, 20, "Beep", th, false, false);
@@ -66,7 +78,7 @@ static void sysinfo_event(vos_window_t *win, const vos_event_t *evt, int16_t cx,
     (void)win; (void)cw; (void)ch;
     if (evt->type == VOS_EVT_MOUSE_DOWN && evt->button == 1) {
         int16_t x = (int16_t)(cx + 6);
-        int16_t by = (int16_t)(cy + 6 + 14 + 6 + 13 * 5 + 16);
+        int16_t by = (int16_t)(cy + 6 + 14 + 6 + 13 * 6 + 15);
         vos_rect_t r_beep = { x, by, 64, 20 };
         vos_rect_t r_blm  = { (int16_t)(x + 70), by, 52, 20 };
         vos_rect_t r_blp  = { (int16_t)(x + 128), by, 52, 20 };
@@ -104,7 +116,7 @@ static const vos_app_desc_t s_sysinfo_app = {
     .short_label = "SysInfo",
     .category    = VOS_CAT_SYSTEM,
     .default_w   = 236,
-    .default_h   = 186,
+    .default_h   = 200,
     .on_open     = NULL,
     .on_close    = NULL,
     .on_draw     = sysinfo_draw,

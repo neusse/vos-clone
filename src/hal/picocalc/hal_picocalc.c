@@ -1,5 +1,6 @@
 #include "hal/hal.h"
 #include "core/vos_bt_mouse.h"
+#include "core/vos_net.h"
 #include "picocalc_pins.h"
 #include "pico/stdlib.h"
 
@@ -88,8 +89,9 @@ bool hal_init(void) {
     picocalc_read_battery(&s_bat_pct, &s_bat_chg);
     s_last_bat_ms = hal_millis();
 
-    /* Initialize CYW43439 + BTstack dual-mode HID Mouse Host */
+    /* Initialize CYW43439 + BTstack dual-mode HID Mouse Host + Wi-Fi/NTP/AON RTC */
     vos_bt_mouse_init();
+    vos_net_init();
 
     printf("V OS boot OK: PSRAM=%u bytes, bat=%d%%\n", (unsigned)psram_sz, s_bat_pct);
 

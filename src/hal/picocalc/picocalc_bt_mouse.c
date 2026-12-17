@@ -1,4 +1,5 @@
 #include "core/vos_bt_mouse.h"
+#include "core/vos_net.h"
 #include "picocalc_pins.h"
 
 #include "pico/stdlib.h"
@@ -494,6 +495,11 @@ bool vos_bt_mouse_init(void) {
 
 void vos_bt_mouse_start_scan(void) {
     if (!s_bt_ready) return;
+    /* ADR-0001 coexistence: do not overlap active Wi-Fi scan with BT scan */
+    if (vos_net_wifi_state() == VOS_WIFI_SCANNING) {
+        snprintf(s_status_txt, sizeof(s_status_txt), "Wait WiFi scan...");
+        return;
+    }
     async_context_t *ctx = cyw43_arch_async_context();
     async_context_acquire_lock_blocking(ctx);
 

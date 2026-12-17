@@ -12,6 +12,7 @@ if(VOS_TARGET_TESTS)
         tests/test_storage.c
         src/core/vos_fs_common.c
         src/core/vos_config.c
+        src/core/vos_time.c
         src/hal/sim_sdl2/hal_fs_sim.c
     )
     target_include_directories(vos_tests PRIVATE src)
@@ -51,9 +52,11 @@ elseif(VOS_TARGET_SIM)
         src/core/vos_fs_common.c
         src/core/vos_config.c
         src/core/vos_sheet.c
+        src/core/vos_time.c
         src/hal/sim_sdl2/hal_sim.c
         src/hal/sim_sdl2/hal_fs_sim.c
         src/hal/sim_sdl2/hal_bt_mouse_sim.c
+        src/hal/sim_sdl2/hal_wifi_ntp_sim.c
         src/gui/gfx.c
         src/gui/modal.c
         src/gui/wm.c
@@ -107,12 +110,14 @@ else()
         src/core/vos_fs_common.c
         src/core/vos_config.c
         src/core/vos_sheet.c
+        src/core/vos_time.c
         src/hal/picocalc/picocalc_psram.c
         src/hal/picocalc/picocalc_display.c
         src/hal/picocalc/picocalc_keyboard.c
         src/hal/picocalc/picocalc_audio.c
         src/hal/picocalc/picocalc_sdcard.c
         src/hal/picocalc/picocalc_bt_mouse.c
+        src/hal/picocalc/picocalc_wifi_ntp.c
         src/hal/picocalc/hal_fs_picocalc.c
         src/hal/picocalc/hal_picocalc.c
         src/gui/gfx.c
@@ -147,6 +152,7 @@ else()
 
     target_link_libraries(vos_picocalc PRIVATE
         pico_stdlib
+        pico_aon_timer
         pico_cyw43_arch_lwip_threadsafe_background
         pico_btstack_cyw43
         pico_btstack_ble

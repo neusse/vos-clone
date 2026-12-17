@@ -15,9 +15,12 @@ void vos_config_defaults(vos_config_t *cfg) {
     cfg->backlight     = 200;
     cfg->sound_enabled = true;
     cfg->cursor_mode   = true;
-    cfg->startup_app[0] = '\0';
-    cfg->wifi_ssid[0]   = '\0';
-    cfg->wifi_pass[0]   = '\0';
+    cfg->startup_app[0]  = '\0';
+    cfg->wifi_ssid[0]    = '\0';
+    cfg->wifi_pass[0]    = '\0';
+    cfg->tz_offset_hours = 0;
+    cfg->clock_24h       = true;
+    snprintf(cfg->ntp_server, sizeof(cfg->ntp_server), "pool.ntp.org");
 }
 
 static char *trim_inplace(char *s) {
@@ -50,6 +53,15 @@ static void apply_kv(vos_config_t *cfg, const char *key, const char *val) {
         snprintf(cfg->wifi_ssid, sizeof(cfg->wifi_ssid), "%s", val);
     } else if (strcmp(key, "wifi_pass") == 0) {
         snprintf(cfg->wifi_pass, sizeof(cfg->wifi_pass), "%s", val);
+    } else if (strcmp(key, "tz_offset") == 0) {
+        int v = atoi(val);
+        if (v < -12) v = -12;
+        if (v > 14)  v = 14;
+        cfg->tz_offset_hours = (int8_t)v;
+    } else if (strcmp(key, "clock_24h") == 0) {
+        cfg->clock_24h = (atoi(val) != 0);
+    } else if (strcmp(key, "ntp_server") == 0) {
+        if (val[0]) snprintf(cfg->ntp_server, sizeof(cfg->ntp_server), "%s", val);
     }
 }
 
@@ -108,7 +120,7 @@ vos_fs_err_t vos_config_save(const vos_config_t *cfg) {
 
     (void)vos_fs_mkdir("/System");
 
-    char out[512];
+    char out[768];
     int len = snprintf(
         out, sizeof(out),
         "# V OS Configuration\n"
@@ -118,14 +130,20 @@ vos_fs_err_t vos_config_save(const vos_config_t *cfg) {
         "cursor_mode=%d\n"
         "startup_app=%s\n"
         "wifi_ssid=%s\n"
-        "wifi_pass=%s\n",
+        "wifi_pass=%s\n"
+        "tz_offset=%d\n"
+        "clock_24h=%d\n"
+        "ntp_server=%s\n",
         cfg->theme_index,
         (unsigned)cfg->backlight,
         cfg->sound_enabled ? 1 : 0,
         cfg->cursor_mode ? 1 : 0,
         cfg->startup_app,
         cfg->wifi_ssid,
-        cfg->wifi_pass
+        cfg->wifi_pass,
+        (int)cfg->tz_offset_hours,
+        cfg->clock_24h ? 1 : 0,
+        cfg->ntp_server[0] ? cfg->ntp_server : "pool.ntp.org"
     );
     if (len < 0 || (size_t)len >= sizeof(out)) {
         return VOS_FS_ERR_IO;

@@ -1,4 +1,5 @@
 #include "core/vos_fs.h"
+#include "core/vos_net.h"
 #include "hal/hal.h"
 #include "ff.h"
 
@@ -295,4 +296,8 @@ vos_fs_err_t vos_fs_space_info(vos_fs_space_t *out_space) {
     out_space->total_bytes = total_sect * 512u;
     out_space->free_bytes  = free_sect * 512u;
     return VOS_FS_OK;
+}
+
+DWORD get_fattime(void) {
+    return (DWORD)vos_time_fat_timestamp();
 }

@@ -2,6 +2,7 @@
 #include "gui/gfx.h"
 #include "gui/modal.h"
 #include "core/vos_bt_mouse.h"
+#include "core/vos_net.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -37,6 +38,8 @@ static uint32_t s_last_half_sec = 0xFFFFFFFFu;
 static int16_t s_last_px = -1, s_last_py = -1;
 static bool s_last_cm = false;
 static vos_bt_state_t s_last_bt = VOS_BT_OFF;
+static vos_wifi_state_t s_last_wifi = VOS_WIFI_OFF;
+static vos_ntp_state_t s_last_ntp = VOS_NTP_IDLE;
 
 /* Optional background countdown badge in Taskbar */
 static char s_timer_badge[12];
@@ -116,9 +119,10 @@ bool wm_needs_redraw(void) {
     hal_get_pointer(&px, &py, &cm);
     if (px != s_last_px || py != s_last_py || cm != s_last_cm) return true;
 
-    /* Check BT connection/scan status change */
-    vos_bt_state_t bts = vos_bt_mouse_state();
-    if (bts != s_last_bt) return true;
+    /* Check BT / Wi-Fi / NTP state changes */
+    if (vos_bt_mouse_state() != s_last_bt) return true;
+    if (vos_net_wifi_state() != s_last_wifi) return true;
+    if (vos_net_ntp_state() != s_last_ntp) return true;
 
     /* 500 ms heartbeat for taskbar clock, blinking text carets, BT scan blink & timer alert */
     uint32_t half_sec = hal_millis() / 500u;
@@ -570,6 +574,13 @@ bool wm_handle_event(const vos_event_t *evt) {
                 wm_open_app("timer");
                 return true;
             }
+            /* WF badge click opens Settings -> Wi-Fi / NTP */
+            if (px >= VOS_SCREEN_W - 146 && px < VOS_SCREEN_W - 126) {
+                extern void app_settings_open_wifi_tab(void);
+                app_settings_open_wifi_tab();
+                wm_open_app("settings");
+                return true;
+            }
             /* BT badge click opens Settings -> BT Mouse */
             if (px >= VOS_SCREEN_W - 124 && px < VOS_SCREEN_W - 104) {
                 extern void app_settings_open_bt_tab(void);
@@ -590,7 +601,7 @@ bool wm_handle_event(const vos_event_t *evt) {
             for (int i = 0; i < s_win_count; i++) {
                 int slot = s_win_order[i];
                 int16_t bw = 54;
-                if (tx + bw > VOS_SCREEN_W - 128) break;
+                if (tx + bw > VOS_SCREEN_W - 150) break;
                 if (px >= tx && px < tx + bw) {
                     bring_to_front_slot(slot);
                     s_apps_menu_open = false;
@@ -816,14 +827,22 @@ static void draw_taskbar(void) {
         vos_window_t *w = &s_windows[slot];
         bool focused = (i == s_win_count - 1);
         int16_t bw = 54;
-        if (tx + bw > VOS_SCREEN_W - 128) break;
+        if (tx + bw > VOS_SCREEN_W - 150) break;
         char short_t[7];
         snprintf(short_t, sizeof(short_t), "%.6s", w->title);
         gfx_button(tx, (int16_t)(ty + 2), bw, VOS_TASKBAR_H - 4, short_t, &s_theme, focused, false);
         tx = (int16_t)(tx + bw + 2);
     }
 
-    /* Status tray: [BT] [CUR/KEY] [BAT%] [MM:SS or TMR] */
+    /* Status tray: [WF] [BT] [CUR/KEY] [BAT%] [HH:MM or TMR] */
+    vos_wifi_state_t wfs = vos_net_wifi_state();
+    bool wf_on = (wfs == VOS_WIFI_CONNECTED);
+    bool wf_busy = (wfs == VOS_WIFI_SCANNING || wfs == VOS_WIFI_CONNECTING) && (((hal_millis() / 500u) & 1u) == 0);
+    gfx_panel_sunken(VOS_SCREEN_W - 146, (int16_t)(ty + 3), 20, VOS_TASKBAR_H - 6, &s_theme,
+                     (wf_on || wf_busy) ? s_theme.accent : s_theme.panel_bg);
+    gfx_text_centered(VOS_SCREEN_W - 146, (int16_t)(ty + 3), 20, VOS_TASKBAR_H - 6,
+                      "WF", (wf_on || wf_busy) ? s_theme.title_text : s_theme.text_dim);
+
     vos_bt_state_t bts = vos_bt_mouse_state();
     bool bt_on = (bts == VOS_BT_CONNECTED);
     bool bt_scan = (bts == VOS_BT_SCANNING) && (((hal_millis() / 500u) & 1u) == 0);
@@ -865,8 +884,18 @@ static void draw_taskbar(void) {
             clk_fg = s_theme.title_text;
         }
     } else {
-        uint32_t secs = hal_millis() / 1000u;
-        snprintf(clk_buf, sizeof(clk_buf), "%02u:%02u", (unsigned)((secs / 60u) % 60u), (unsigned)(secs % 60u));
+        vos_datetime_t dt;
+        if (vos_time_get_local(&dt)) {
+            int hr = dt.hour;
+            if (!vos_net_get_clock_24h()) {
+                hr = hr % 12;
+                if (hr == 0) hr = 12;
+            }
+            snprintf(clk_buf, sizeof(clk_buf), "%02d:%02d", hr, dt.min);
+        } else {
+            uint32_t secs = hal_millis() / 1000u;
+            snprintf(clk_buf, sizeof(clk_buf), "%02u:%02u", (unsigned)((secs / 60u) % 60u), (unsigned)(secs % 60u));
+        }
     }
     gfx_panel_sunken(VOS_SCREEN_W - 36, (int16_t)(ty + 3), 34, VOS_TASKBAR_H - 6, &s_theme, clk_bg);
     gfx_text_centered(VOS_SCREEN_W - 36, (int16_t)(ty + 3), 34, VOS_TASKBAR_H - 6, clk_buf, clk_fg);
@@ -946,4 +975,6 @@ void wm_render(void) {
     s_last_py = py;
     s_last_cm = cm;
     s_last_bt = vos_bt_mouse_state();
+    s_last_wifi = vos_net_wifi_state();
+    s_last_ntp = vos_net_ntp_state();
 }

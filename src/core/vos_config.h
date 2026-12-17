@@ -16,6 +16,9 @@ typedef struct {
     char startup_app[64];
     char wifi_ssid[64];
     char wifi_pass[64];
+    int8_t tz_offset_hours; /* -12..+14 */
+    bool clock_24h;
+    char ntp_server[64];
 } vos_config_t;
 
 void         vos_config_defaults(vos_config_t *cfg);
