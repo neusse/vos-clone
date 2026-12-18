@@ -239,6 +239,10 @@ bool vos_ftp_is_running(void) {
     return s_ftp.running;
 }
 
+bool vos_ftp_is_busy(void) {
+    return s_ftp.running && vos_ftp_session_is_busy(s_ftp.session);
+}
+
 uint16_t vos_ftp_port(void) {
     return SIM_FTP_PORT;
 }

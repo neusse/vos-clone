@@ -8,7 +8,7 @@
 #include <string.h>
 
 #define FTP_LINE_MAX    320
-#define FTP_CHUNK_BYTES 1024
+#define FTP_CHUNK_BYTES 2920
 #define FTP_TMP_PATH    "/System/.ftp_upload.tmp"
 
 struct vos_ftp_session {
@@ -131,7 +131,7 @@ static void begin_data_transfer_if_ready(vos_ftp_session_t *s) {
 static void pump_list(vos_ftp_session_t *s) {
     if (!s->list_dir || !s->tr.data_send || !s->tr.data_send_avail) return;
 
-    for (int rounds = 0; rounds < 4; rounds++) {
+    for (int rounds = 0; rounds < 8; rounds++) {
         if (!flush_pending_data(s)) return;
 
         if (s->list_eof) {
@@ -584,6 +584,10 @@ void vos_ftp_session_poll(vos_ftp_session_t *s) {
     } else if (s->data_op == VOS_FTP_DATA_RETR) {
         pump_retr(s);
     }
+}
+
+bool vos_ftp_session_is_busy(const vos_ftp_session_t *s) {
+    return s && s->data_started && s->data_op != VOS_FTP_DATA_NONE;
 }
 
 uint32_t vos_ftp_session_transfers(const vos_ftp_session_t *s) {

@@ -29,6 +29,7 @@ bool vos_bt_mouse_init(void);
 /* Discovery & binding */
 void vos_bt_mouse_start_scan(void);
 void vos_bt_mouse_stop_scan(void);
+void vos_bt_mouse_set_wifi_priority(bool pause_search);
 int  vos_bt_mouse_get_found(vos_bt_dev_t *out, int max_count);
 bool vos_bt_mouse_connect(int found_index);
 void vos_bt_mouse_disconnect(void);

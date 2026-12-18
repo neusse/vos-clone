@@ -65,11 +65,31 @@ int main(void) {
 
     bool running = true;
     uint32_t last_frame_ms = 0;
+    uint32_t last_busy_evt_ms = 0;
 
     while (running) {
+        vos_ftp_poll();
+        if (vos_ftp_is_busy()) {
+            /* Dedicate Core 0 + SPI SD + Wi-Fi to active FTP transfer, yielding 1ms so
+             * CYW43439's background lwIP worker acquires the lock cleanly, while still
+             * polling keyboard every 150ms so Space/Esc can abort if needed. */
+            uint32_t now = hal_millis();
+            if (now - last_busy_evt_ms >= 150u) {
+                last_busy_evt_ms = now;
+                vos_event_t evt;
+                while (hal_poll_event(&evt)) {
+                    if (!wm_handle_event(&evt)) {
+                        running = false;
+                        break;
+                    }
+                }
+            }
+            hal_sleep_ms(1);
+            continue;
+        }
+
         vos_fs_poll();
         vos_net_poll();
-        vos_ftp_poll();
         app_timer_tick();
 
         vos_event_t evt;

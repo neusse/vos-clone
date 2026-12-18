@@ -1,4 +1,5 @@
 #include "core/vos_ftp.h"
+#include "core/vos_bt_mouse.h"
 #include "core/vos_log.h"
 #include "core/vos_net.h"
 
@@ -22,6 +23,7 @@ typedef struct {
 
     struct tcp_pcb *listen_pcb;
     struct tcp_pcb *ctrl_pcb;
+    struct tcp_pcb *pending_ctrl_pcb;
     struct tcp_pcb *data_listen_pcb;
     struct tcp_pcb *data_pcb;
 
@@ -105,6 +107,7 @@ static err_t data_accept_cb(void *arg, struct tcp_pcb *newpcb, err_t err) {
         close_pcb_safe(&s_ftp.data_pcb);
     }
     s_ftp.data_pcb = newpcb;
+    tcp_nagle_disable(newpcb);
     tcp_arg(newpcb, &s_ftp);
     tcp_recv(newpcb, data_recv_cb);
     tcp_err(newpcb, data_err_cb);
@@ -310,15 +313,8 @@ static void tr_data_close(void *ctx) {
     cyw43_arch_lwip_end();
 }
 
-static err_t ctrl_accept_cb(void *arg, struct tcp_pcb *newpcb, err_t err) {
-    (void)arg;
-    if (err != ERR_OK || !newpcb) return ERR_VAL;
-    if (s_ftp.ctrl_pcb != NULL) {
-        /* Single client at a time on handheld */
-        tcp_abort(newpcb);
-        return ERR_ABRT;
-    }
-    s_ftp.ctrl_pcb = newpcb;
+static void attach_ctrl_pcb_locked(struct tcp_pcb *pcb) {
+    s_ftp.ctrl_pcb = pcb;
     s_ftp.ctrl_rx_len = 0;
     s_ftp.ctrl_tx_len = 0;
     s_ftp.ctrl_close_pending = false;
@@ -327,10 +323,31 @@ static err_t ctrl_accept_cb(void *arg, struct tcp_pcb *newpcb, err_t err) {
     s_ftp.data_connected_ev = false;
     s_ftp.data_eof_ev = false;
     s_ftp.data_close_pending = false;
-    tcp_arg(newpcb, &s_ftp);
-    tcp_recv(newpcb, ctrl_recv_cb);
-    tcp_sent(newpcb, ctrl_sent_cb);
-    tcp_err(newpcb, ctrl_err_cb);
+    tcp_nagle_disable(pcb);
+    tcp_arg(pcb, &s_ftp);
+    tcp_recv(pcb, ctrl_recv_cb);
+    tcp_sent(pcb, ctrl_sent_cb);
+    tcp_err(pcb, ctrl_err_cb);
+}
+
+static err_t ctrl_accept_cb(void *arg, struct tcp_pcb *newpcb, err_t err) {
+    (void)arg;
+    if (err != ERR_OK || !newpcb) return ERR_VAL;
+    if (s_ftp.ctrl_pcb != NULL) {
+        if (s_ftp.data_pcb != NULL) {
+            /* Busy transferring data on existing connection */
+            tcp_abort(newpcb);
+            return ERR_ABRT;
+        }
+        /* Replace idle / half-open control connection cleanly (WinSCP reconnect) */
+        close_pcb_safe(&s_ftp.ctrl_pcb);
+        close_pcb_safe(&s_ftp.pending_ctrl_pcb);
+        s_ftp.ctrl_closed_ev = true;
+        s_ftp.pending_ctrl_pcb = newpcb;
+        tcp_arg(newpcb, NULL);
+        return ERR_OK;
+    }
+    attach_ctrl_pcb_locked(newpcb);
     return ERR_OK;
 }
 
@@ -381,8 +398,11 @@ bool vos_ftp_start(void) {
     }
 
     s_ftp.running = true;
+    /* Give CYW43439 radio full priority to Wi-Fi FTP (pause BLE search + disable PM sleep) */
+    vos_bt_mouse_set_wifi_priority(true);
+    (void)cyw43_wifi_pm(&cyw43_state, CYW43_NONE_PM);
     update_status_str();
-    vos_log("FTP", "Listening on port %u", (unsigned)FTP_CTRL_PORT);
+    vos_log("FTP", "Listening on port %u (Wi-Fi PM off, BT search paused)", (unsigned)FTP_CTRL_PORT);
     return true;
 }
 
@@ -396,10 +416,13 @@ void vos_ftp_stop(void) {
     cyw43_arch_lwip_begin();
     close_pcb_safe(&s_ftp.data_pcb);
     close_pcb_safe(&s_ftp.data_listen_pcb);
+    close_pcb_safe(&s_ftp.pending_ctrl_pcb);
     close_pcb_safe(&s_ftp.ctrl_pcb);
     close_pcb_safe(&s_ftp.listen_pcb);
     cyw43_arch_lwip_end();
 
+    (void)cyw43_wifi_pm(&cyw43_state, CYW43_DEFAULT_PM);
+    vos_bt_mouse_set_wifi_priority(false);
     s_ftp.running = false;
     update_status_str();
 }
@@ -495,6 +518,11 @@ void vos_ftp_poll(void) {
         close_pcb_safe(&s_ftp.data_listen_pcb);
         close_pcb_safe(&s_ftp.ctrl_pcb);
         s_ftp.ctrl_closed_ev = false;
+        if (s_ftp.pending_ctrl_pcb) {
+            struct tcp_pcb *next = s_ftp.pending_ctrl_pcb;
+            s_ftp.pending_ctrl_pcb = NULL;
+            attach_ctrl_pcb_locked(next);
+        }
         cyw43_arch_lwip_end();
         update_status_str();
     }
@@ -502,6 +530,10 @@ void vos_ftp_poll(void) {
 
 bool vos_ftp_is_running(void) {
     return s_ftp.running;
+}
+
+bool vos_ftp_is_busy(void) {
+    return s_ftp.running && vos_ftp_session_is_busy(s_ftp.session);
 }
 
 uint16_t vos_ftp_port(void) {

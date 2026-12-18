@@ -67,8 +67,8 @@ static void ftp_draw(vos_window_t *win, int16_t cx, int16_t cy, int16_t cw, int1
     gfx_button((int16_t)(x + 108), y, 102, 20, "Wi-Fi Setup", th, false, !wifi_ok);
     y = (int16_t)(y + 26);
 
-    gfx_text(x, y, "F5/F10 shots -> /Images/", th->text_dim);
-    gfx_text(x, (int16_t)(y + 11), "Closing window stops FTP.", th->text_dim);
+    gfx_text(x, y, "BT pauses while FTP runs.", th->text_dim);
+    gfx_text(x, (int16_t)(y + 11), "Space=Stop, Close=Resume BT", th->text_dim);
 }
 
 static void ftp_event(vos_window_t *win, const vos_event_t *evt, int16_t cx, int16_t cy, int16_t cw, int16_t ch) {

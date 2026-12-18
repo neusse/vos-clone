@@ -17,6 +17,7 @@ bool        vos_ftp_start(void);
 void        vos_ftp_stop(void);
 void        vos_ftp_poll(void);
 bool        vos_ftp_is_running(void);
+bool        vos_ftp_is_busy(void);
 uint16_t    vos_ftp_port(void);
 const char *vos_ftp_status_text(void);
 uint32_t    vos_ftp_transfer_count(void);
@@ -52,6 +53,7 @@ void               vos_ftp_session_on_data_connected(vos_ftp_session_t *s);
 void               vos_ftp_session_on_data_rx(vos_ftp_session_t *s, const uint8_t *data, size_t len);
 void               vos_ftp_session_on_data_eof(vos_ftp_session_t *s);
 void               vos_ftp_session_poll(vos_ftp_session_t *s);
+bool               vos_ftp_session_is_busy(const vos_ftp_session_t *s);
 uint32_t           vos_ftp_session_transfers(const vos_ftp_session_t *s);
 
 #endif /* VOS_FTP_H */

@@ -52,6 +52,8 @@ static btstack_packet_callback_registration_t s_sm_reg;
 static btstack_timer_source_t s_conn_timer;
 static btstack_timer_source_t s_reconn_timer;
 static bool s_auto_reconnect = false;
+static bool s_wifi_priority = false;
+static bool s_bg_reconnect_attempt = false;
 
 static const btstack_tlv_t *s_tlv_impl = NULL;
 static void *s_tlv_ctx = NULL;
@@ -232,12 +234,20 @@ static bool extract_ble_adv_info(const uint8_t *ad_data, uint8_t ad_len,
 }
 
 static void start_connect_target(void);
+static void schedule_auto_reconnect(uint32_t delay_ms);
 
 static void on_reconn_timer(btstack_timer_source_t *ts) {
     (void)ts;
     if (!s_bt_ready || !s_auto_reconnect || !s_has_bonded) return;
     if (s_state != VOS_BT_IDLE) return;
+    /* Never starve CYW43439 shared 2.4GHz radio during FTP or active Wi-Fi join/scan */
+    vos_wifi_state_t ws = vos_net_wifi_state();
+    if (s_wifi_priority || ws == VOS_WIFI_CONNECTING || ws == VOS_WIFI_SCANNING) {
+        schedule_auto_reconnect(3000);
+        return;
+    }
     s_target = s_bonded;
+    s_bg_reconnect_attempt = true;
     start_connect_target();
 }
 
@@ -257,7 +267,8 @@ static void on_conn_timeout(btstack_timer_source_t *ts) {
         }
         s_state = VOS_BT_IDLE;
         snprintf(s_status_txt, sizeof(s_status_txt), s_auto_reconnect ? "Waiting for mouse..." : "Connect timeout");
-        schedule_auto_reconnect(2500);
+        /* Leave 5.5s of clean Wi-Fi airtime before next short BLE reconnect probe */
+        schedule_auto_reconnect(5500);
     }
 }
 
@@ -265,8 +276,13 @@ static void start_connect_target(void) {
     s_state = VOS_BT_CONNECTING;
     snprintf(s_status_txt, sizeof(s_status_txt), "Connecting...");
 
+    /* Short 2.5s probe for background auto-reconnect so Wi-Fi stays fast;
+     * full 12s timeout for explicit user-initiated pairing/connect. */
+    uint32_t timeout_ms = s_bg_reconnect_attempt ? 2500u : 12000u;
+    s_bg_reconnect_attempt = false;
+
     btstack_run_loop_remove_timer(&s_conn_timer);
-    btstack_run_loop_set_timer(&s_conn_timer, 12000);
+    btstack_run_loop_set_timer(&s_conn_timer, timeout_ms);
     btstack_run_loop_set_timer_handler(&s_conn_timer, &on_conn_timeout);
     btstack_run_loop_add_timer(&s_conn_timer);
 
@@ -453,8 +469,9 @@ static void handle_hci_event(uint8_t packet_type, uint16_t channel, uint8_t *pac
                 if (s_has_bonded) {
                     s_auto_reconnect = true;
                     s_target = s_bonded;
-                    snprintf(s_status_txt, sizeof(s_status_txt), "Reconnecting...");
-                    start_connect_target();
+                    snprintf(s_status_txt, sizeof(s_status_txt), "Waiting for mouse...");
+                    /* Give boot Wi-Fi join + NTP 4.5s of clean radio airtime first */
+                    schedule_auto_reconnect(4500);
                 } else {
                     snprintf(s_status_txt, sizeof(s_status_txt), "Ready (unpaired)");
                 }
@@ -525,8 +542,12 @@ static void handle_hci_event(uint8_t packet_type, uint16_t channel, uint8_t *pac
                 s_le_handle = HCI_CON_HANDLE_INVALID;
                 s_hids_cid = 0;
                 s_state = VOS_BT_IDLE;
-                snprintf(s_status_txt, sizeof(s_status_txt), s_auto_reconnect ? "Waiting for mouse..." : "Mouse disconnected");
-                schedule_auto_reconnect(2000);
+                if (s_wifi_priority) {
+                    snprintf(s_status_txt, sizeof(s_status_txt), "Paused (Wi-Fi FTP)");
+                } else {
+                    snprintf(s_status_txt, sizeof(s_status_txt), s_auto_reconnect ? "Waiting for mouse..." : "Mouse disconnected");
+                    schedule_auto_reconnect(2000);
+                }
             }
             break;
 
@@ -608,6 +629,42 @@ void vos_bt_mouse_stop_scan(void) {
     if (s_state == VOS_BT_SCANNING) {
         s_state = VOS_BT_IDLE;
         snprintf(s_status_txt, sizeof(s_status_txt), "Scan stopped");
+    }
+
+    async_context_release_lock(ctx);
+}
+
+void vos_bt_mouse_set_wifi_priority(bool pause_search) {
+    if (!s_bt_ready) {
+        s_wifi_priority = pause_search;
+        return;
+    }
+    async_context_t *ctx = cyw43_arch_async_context();
+    async_context_acquire_lock_blocking(ctx);
+
+    s_wifi_priority = pause_search;
+    if (pause_search) {
+        /* Give CYW43439 100% of the shared 2.4 GHz radio to Wi-Fi FTP */
+        btstack_run_loop_remove_timer(&s_reconn_timer);
+        btstack_run_loop_remove_timer(&s_conn_timer);
+        if (s_state == VOS_BT_SCANNING) {
+            gap_stop_scan();
+            gap_inquiry_stop();
+        } else if (s_state == VOS_BT_CONNECTING && !s_target.is_classic) {
+            gap_connect_cancel();
+        }
+        if (s_le_handle != HCI_CON_HANDLE_INVALID) {
+            gap_disconnect(s_le_handle);
+        }
+        if (s_classic_hid_cid != 0) {
+            hid_host_disconnect(s_classic_hid_cid);
+        }
+        s_state = VOS_BT_IDLE;
+        snprintf(s_status_txt, sizeof(s_status_txt), "Paused (Wi-Fi FTP)");
+        vos_log("BT", "Paused BT radio for Wi-Fi FTP");
+    } else if (s_auto_reconnect && s_has_bonded && s_state == VOS_BT_IDLE) {
+        vos_log("BT", "Resuming BT after Wi-Fi FTP");
+        schedule_auto_reconnect(1500);
     }
 
     async_context_release_lock(ctx);

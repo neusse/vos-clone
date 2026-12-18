@@ -38,6 +38,10 @@ void vos_bt_mouse_stop_scan(void) {
     }
 }
 
+void vos_bt_mouse_set_wifi_priority(bool pause_search) {
+    (void)pause_search;
+}
+
 int vos_bt_mouse_get_found(vos_bt_dev_t *out, int max_count) {
     if (!out || max_count <= 0) return 0;
     int n = s_found_count < max_count ? s_found_count : max_count;
