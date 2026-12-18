@@ -42,8 +42,9 @@ static uint16_t s_hids_cid = 0;
 static uint16_t s_classic_hid_cid = 0;
 
 /* Descriptor storage shared by BLE HIDS client & Classic HID host */
-static uint8_t s_ble_desc_storage[512];
-static uint8_t s_classic_desc_storage[512];
+static uint8_t s_ble_desc_storage[2048];
+static uint8_t s_classic_desc_storage[2048];
+static uint32_t s_report_log_count = 0;
 
 static btstack_packet_callback_registration_t s_hci_reg;
 static btstack_packet_callback_registration_t s_sm_reg;
@@ -87,16 +88,30 @@ static void load_bonded_mouse(void) {
 }
 
 static void parse_hid_mouse_report(const uint8_t *desc_data, uint16_t desc_len,
-                                   const uint8_t *report, uint16_t report_len) {
+                                   const uint8_t *report, uint16_t report_len,
+                                   bool from_ble) {
     if (!report || report_len == 0) return;
 
     int32_t dx = 0, dy = 0, wheel = 0;
     uint8_t buttons = 0;
     bool parsed_any = false;
 
+    const uint8_t *parse_rep = report;
+    uint16_t parse_len = report_len;
+
+    /* hids_client always prepends 1 byte report_id at report[0]; if the HID
+     * descriptor defines NO Report ID, strip that synthetic leading 0x00 byte
+     * so btstack_hid_parser reads from bit 0. */
+    if (from_ble && desc_data && desc_len > 0 && parse_len > 1 &&
+        btstack_hid_get_report_size_for_id(HID_REPORT_ID_UNDEFINED, HID_REPORT_TYPE_INPUT,
+                                           desc_data, desc_len) > 0) {
+        parse_rep++;
+        parse_len--;
+    }
+
     if (desc_data && desc_len > 0) {
         btstack_hid_parser_t parser;
-        btstack_hid_parser_init(&parser, desc_data, desc_len, HID_REPORT_TYPE_INPUT, report, report_len);
+        btstack_hid_parser_init(&parser, desc_data, desc_len, HID_REPORT_TYPE_INPUT, parse_rep, parse_len);
         while (btstack_hid_parser_has_more(&parser)) {
             uint16_t page = 0, usage = 0;
             int32_t val = 0;
@@ -115,11 +130,27 @@ static void parse_hid_mouse_report(const uint8_t *desc_data, uint16_t desc_len,
     }
 
     /* Fallback for standard 3/4-byte Boot Mouse report if descriptor wasn't parsed */
-    if (!parsed_any && report_len >= 3) {
-        buttons = report[0] & 0x07u;
-        dx = (int8_t)report[1];
-        dy = (int8_t)report[2];
-        if (report_len >= 4) wheel = (int8_t)report[3];
+    if (!parsed_any) {
+        const uint8_t *b = report;
+        uint16_t blen = report_len;
+        if (from_ble && blen >= 4) {
+            /* Skip prepended report_id byte */
+            b++;
+            blen--;
+        }
+        if (blen >= 3) {
+            buttons = b[0] & 0x07u;
+            dx = (int8_t)b[1];
+            dy = (int8_t)b[2];
+            if (blen >= 4) wheel = (int8_t)b[3];
+        }
+    }
+
+    if (s_report_log_count < 8u) {
+        s_report_log_count++;
+        printf("BT mouse rep#%u (ble=%d desc=%u len=%u parsed=%d): r0=0x%02X dx=%ld dy=%ld w=%ld btn=0x%X\n",
+               (unsigned)s_report_log_count, from_ble ? 1 : 0, (unsigned)desc_len, (unsigned)report_len,
+               parsed_any ? 1 : 0, report[0], (long)dx, (long)dy, (long)wheel, (unsigned)buttons);
     }
 
     uint32_t irq = save_and_disable_interrupts();
@@ -231,8 +262,11 @@ static void start_connect_target(void) {
 
 /* BLE HIDS client callback */
 static void handle_hids_event(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
-    (void)channel; (void)size;
-    if (packet_type != HCI_EVENT_PACKET || hci_event_packet_get_type(packet) != HCI_EVENT_GATTSERVICE_META) {
+    /* NOTE: BTstack hids_client.c dispatches GATTSERVICE_SUBEVENT_HID_REPORT
+     * with packet_type == HCI_EVENT_GATTSERVICE_META instead of HCI_EVENT_PACKET.
+     * Therefore do NOT filter on packet_type == HCI_EVENT_PACKET here. */
+    (void)packet_type; (void)channel; (void)size;
+    if (hci_event_packet_get_type(packet) != HCI_EVENT_GATTSERVICE_META) {
         return;
     }
     switch (hci_event_gattservice_meta_get_subevent_code(packet)) {
@@ -241,8 +275,12 @@ static void handle_hids_event(uint8_t packet_type, uint16_t channel, uint8_t *pa
             btstack_run_loop_remove_timer(&s_conn_timer);
             if (st == ERROR_CODE_SUCCESS) {
                 s_state = VOS_BT_CONNECTED;
+                s_report_log_count = 0;
                 save_bonded_mouse(&s_target);
                 snprintf(s_status_txt, sizeof(s_status_txt), "BLE: %.24s", s_target.name);
+                printf("BT BLE HIDS connected: %s (desc0=%u bytes)\n",
+                       s_target.name,
+                       (unsigned)hids_client_descriptor_storage_get_descriptor_len(s_hids_cid, 0));
             } else {
                 s_state = VOS_BT_IDLE;
                 snprintf(s_status_txt, sizeof(s_status_txt), "HIDS err 0x%02X", st);
@@ -265,7 +303,7 @@ static void handle_hids_event(uint8_t packet_type, uint16_t channel, uint8_t *pa
             parse_hid_mouse_report(
                 hids_client_descriptor_storage_get_descriptor_data(s_hids_cid, idx),
                 hids_client_descriptor_storage_get_descriptor_len(s_hids_cid, idx),
-                rep, rlen
+                rep, rlen, true
             );
             break;
         }
@@ -276,8 +314,8 @@ static void handle_hids_event(uint8_t packet_type, uint16_t channel, uint8_t *pa
 
 /* Classic HID Host callback */
 static void handle_classic_hid_event(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
-    (void)channel; (void)size;
-    if (packet_type != HCI_EVENT_PACKET || hci_event_packet_get_type(packet) != HCI_EVENT_HID_META) {
+    (void)packet_type; (void)channel; (void)size;
+    if (hci_event_packet_get_type(packet) != HCI_EVENT_HID_META) {
         return;
     }
     switch (hci_event_hid_meta_get_subevent_code(packet)) {
@@ -291,6 +329,7 @@ static void handle_classic_hid_event(uint8_t packet_type, uint16_t channel, uint
             if (st == ERROR_CODE_SUCCESS) {
                 s_classic_hid_cid = hid_subevent_connection_opened_get_hid_cid(packet);
                 s_state = VOS_BT_CONNECTED;
+                s_report_log_count = 0;
                 save_bonded_mouse(&s_target);
                 snprintf(s_status_txt, sizeof(s_status_txt), "BT: %.24s", s_target.name);
             } else {
@@ -316,7 +355,7 @@ static void handle_classic_hid_event(uint8_t packet_type, uint16_t channel, uint
             parse_hid_mouse_report(
                 hid_descriptor_storage_get_descriptor_data(s_classic_hid_cid),
                 hid_descriptor_storage_get_descriptor_len(s_classic_hid_cid),
-                rep, rlen
+                rep, rlen, false
             );
             break;
         }
