@@ -79,7 +79,7 @@ vos_fs_err_t vos_config_load(vos_config_t *cfg) {
         return err;
     }
 
-    char buf[1024];
+    static char buf[1024];
     size_t n = 0;
     err = vos_fs_read(f, buf, sizeof(buf) - 1, &n);
     vos_fs_close(f);
@@ -120,7 +120,7 @@ vos_fs_err_t vos_config_save(const vos_config_t *cfg) {
 
     (void)vos_fs_mkdir("/System");
 
-    char out[768];
+    static char out[768];
     int len = snprintf(
         out, sizeof(out),
         "# V OS Configuration\n"

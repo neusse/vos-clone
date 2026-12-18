@@ -93,13 +93,13 @@ vos_fs_err_t vos_screenshot_save(const uint16_t *fb, int width, int height,
         return err;
     }
 
-    /* Convert and write bottom-up scanlines (1 row at a time = <= 1920 bytes) */
-    uint8_t row_buf[640 * 3 + 4];
-    memset(row_buf + row_bytes, 0, row_stride - row_bytes);
+    /* Convert and write bottom-up scanlines (static buffer to keep Core 0 stack small) */
+    static uint8_t s_row_buf[640 * 3 + 4];
+    memset(s_row_buf + row_bytes, 0, row_stride - row_bytes);
 
     for (int y = height - 1; y >= 0; y--) {
         const uint16_t *src = fb + (size_t)y * (size_t)width;
-        uint8_t *dst = row_buf;
+        uint8_t *dst = s_row_buf;
         for (int x = 0; x < width; x++) {
             uint16_t px = src[x];
             uint8_t r5 = (uint8_t)((px >> 11) & 0x1Fu);
@@ -110,7 +110,7 @@ vos_fs_err_t vos_screenshot_save(const uint16_t *fb, int width, int height,
             dst[2] = (uint8_t)((r5 << 3) | (r5 >> 2)); /* R */
             dst += 3;
         }
-        err = vos_fs_write(f, row_buf, row_stride, &written);
+        err = vos_fs_write(f, s_row_buf, row_stride, &written);
         if (err != VOS_FS_OK) {
             vos_fs_close(f);
             return err;

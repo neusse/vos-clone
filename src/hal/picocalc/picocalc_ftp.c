@@ -41,6 +41,9 @@ typedef struct {
 } lwip_ftp_t;
 
 static lwip_ftp_t s_ftp;
+/* Static drain buffers (NEVER place 4 KB+ buffers on RP2350's Core 0 stack!) */
+static uint8_t s_ftp_dbuf[FTP_DATA_RX_SZ];
+static uint8_t s_ftp_cbuf[FTP_CTRL_RX_SZ];
 
 static void close_pcb_safe(struct tcp_pcb **ppcb) {
     struct tcp_pcb *pcb = *ppcb;
@@ -342,7 +345,6 @@ void vos_ftp_poll(void) {
     if (!s_ftp.session) return;
 
     /* Drain incoming data channel bytes (STOR upload) */
-    uint8_t dbuf[FTP_DATA_RX_SZ];
     size_t dlen = 0;
     bool dconn = false;
     bool deof = false;
@@ -352,7 +354,7 @@ void vos_ftp_poll(void) {
     s_ftp.data_connected_ev = false;
     if (s_ftp.data_rx_len > 0) {
         dlen = s_ftp.data_rx_len;
-        memcpy(dbuf, s_ftp.data_rx, dlen);
+        memcpy(s_ftp_dbuf, s_ftp.data_rx, dlen);
         s_ftp.data_rx_len = 0;
     }
     deof = s_ftp.data_eof_ev;
@@ -360,23 +362,22 @@ void vos_ftp_poll(void) {
     cyw43_arch_lwip_end();
 
     if (dconn) vos_ftp_session_on_data_connected(s_ftp.session);
-    if (dlen > 0) vos_ftp_session_on_data_rx(s_ftp.session, dbuf, dlen);
+    if (dlen > 0) vos_ftp_session_on_data_rx(s_ftp.session, s_ftp_dbuf, dlen);
     if (deof) vos_ftp_session_on_data_eof(s_ftp.session);
 
     /* Drain incoming control commands */
-    uint8_t cbuf[FTP_CTRL_RX_SZ];
     size_t clen = 0;
     cyw43_arch_lwip_begin();
     if (s_ftp.ctrl_rx_len > 0) {
         clen = s_ftp.ctrl_rx_len;
-        memcpy(cbuf, s_ftp.ctrl_rx, clen);
+        memcpy(s_ftp_cbuf, s_ftp.ctrl_rx, clen);
         s_ftp.ctrl_rx_len = 0;
     }
     closed_ev = s_ftp.ctrl_closed_ev;
     cyw43_arch_lwip_end();
 
     if (clen > 0) {
-        vos_ftp_session_on_ctrl_rx(s_ftp.session, cbuf, clen);
+        vos_ftp_session_on_ctrl_rx(s_ftp.session, s_ftp_cbuf, clen);
     }
 
     /* Pump outgoing LIST / RETR chunks */

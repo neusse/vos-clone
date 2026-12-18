@@ -433,7 +433,7 @@ vos_fs_err_t vos_sheet_load(vos_sheet_t *s, const char *path) {
     vos_fs_err_t err = vos_fs_open(path, VOS_FS_READ, &f);
     if (err != VOS_FS_OK) return err;
 
-    char buf[4096];
+    static char buf[4096];
     size_t n = 0;
     err = vos_fs_read(f, buf, sizeof(buf) - 1, &n);
     vos_fs_close(f);

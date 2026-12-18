@@ -54,7 +54,7 @@ static void ftp_draw(vos_window_t *win, int16_t cx, int16_t cy, int16_t cw, int1
     gfx_text((int16_t)(x + 6), (int16_t)(y + 6), line, th->field_text);
     snprintf(line, sizeof(line), "Port: %u (Passive PASV)", (unsigned)vos_ftp_port());
     gfx_text((int16_t)(x + 6), (int16_t)(y + 20), line, th->field_text);
-    snprintf(line, sizeof(line), "User: %s / %s", VOS_FTP_DEFAULT_USER, VOS_FTP_DEFAULT_PASS);
+    snprintf(line, sizeof(line), "User: %s / anon", VOS_FTP_DEFAULT_USER);
     gfx_text((int16_t)(x + 6), (int16_t)(y + 34), line, th->accent);
     y = (int16_t)(y + 62);
 

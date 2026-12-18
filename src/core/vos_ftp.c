@@ -30,6 +30,7 @@ struct vos_ftp_session {
     vos_file_t *xfer_file;
     char        stor_target[VOS_FS_MAX_PATH];
     bool        stor_error;
+    uint8_t     retr_buf[FTP_CHUNK_BYTES];
 
     uint32_t transfers;
 };
@@ -125,13 +126,13 @@ static void pump_list(vos_ftp_session_t *s) {
 static void pump_retr(vos_ftp_session_t *s) {
     if (!s->xfer_file || !s->tr.data_send || !s->tr.data_send_avail) return;
 
-    uint8_t buf[FTP_CHUNK_BYTES];
-    while (true) {
+    /* Send up to 4 chunks per poll tick so UI & input stay smooth during large files */
+    for (int chunks = 0; chunks < 4; chunks++) {
         size_t avail = s->tr.data_send_avail(s->tr.ctx);
         if (avail < 256u) return;
-        size_t want = avail < sizeof(buf) ? avail : sizeof(buf);
+        size_t want = avail < sizeof(s->retr_buf) ? avail : sizeof(s->retr_buf);
         size_t got = 0;
-        vos_fs_err_t err = vos_fs_read(s->xfer_file, buf, want, &got);
+        vos_fs_err_t err = vos_fs_read(s->xfer_file, s->retr_buf, want, &got);
         if (err != VOS_FS_OK) {
             cleanup_data_handles(s, false);
             if (s->tr.data_close) s->tr.data_close(s->tr.ctx);
@@ -145,7 +146,7 @@ static void pump_retr(vos_ftp_session_t *s) {
             ctrl_reply(s, "226 Transfer complete.\r\n");
             return;
         }
-        if (!s->tr.data_send(s->tr.ctx, buf, got)) {
+        if (!s->tr.data_send(s->tr.ctx, s->retr_buf, got)) {
             return;
         }
     }
@@ -178,13 +179,16 @@ static void handle_command(vos_ftp_session_t *s, char *line) {
         return;
     }
     if (strcmp(verb, "PASS") == 0) {
-        if (strcmp(s->pending_user, VOS_FTP_DEFAULT_USER) == 0 &&
-            strcmp(arg, VOS_FTP_DEFAULT_PASS) == 0) {
+        bool is_anon = (strcmp(s->pending_user, "anonymous") == 0 ||
+                        strcmp(s->pending_user, "ANONYMOUS") == 0 ||
+                        strcmp(s->pending_user, "ftp") == 0);
+        if (is_anon || (strcmp(s->pending_user, VOS_FTP_DEFAULT_USER) == 0 &&
+                        strcmp(arg, VOS_FTP_DEFAULT_PASS) == 0)) {
             s->authed = true;
             ctrl_reply(s, "230 Logged in to V OS PicoCalc.\r\n");
         } else {
             s->authed = false;
-            ctrl_reply(s, "530 Login incorrect (use picocalc/picocalc).\r\n");
+            ctrl_reply(s, "530 Login incorrect (use picocalc/picocalc or anonymous).\r\n");
         }
         return;
     }

@@ -202,7 +202,10 @@ else()
         third_party/micropython_embed/port
     )
 
-    target_compile_definitions(vos_picocalc PRIVATE VOS_PICOCALC=1)
+    target_compile_definitions(vos_picocalc PRIVATE
+        VOS_PICOCALC=1
+        PICO_STACK_SIZE=0x1000
+    )
     target_compile_options(vos_picocalc PRIVATE -Wall -Wextra -O2)
 
     target_link_libraries(vos_picocalc PRIVATE
