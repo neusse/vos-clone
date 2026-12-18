@@ -4,11 +4,16 @@
 #include "core/vos_net.h"
 #include "gui/wm.h"
 #include "apps/apps.h"
+#include "python/vos_py.h"
 
 int main(void) {
+    volatile int stack_top = 0;
     if (!hal_init()) {
         return 1;
     }
+
+    /* Initialize embedded MicroPython VM (1 MB QMI PSRAM heap, 64 KB SRAM fallback) */
+    (void)vos_py_init((void *)&stack_top);
 
     /* Initialize Storage Root (MicroSD on PicoCalc, ./sim-sd on Simulator) */
     vos_fs_init(NULL);
@@ -39,6 +44,7 @@ int main(void) {
     wm_register_app(app_sheet_desc());
     wm_register_app(app_calc_desc());
     wm_register_app(app_timer_desc());
+    wm_register_app(app_terminal_desc());
     wm_register_app(app_notepad_desc());
     wm_register_app(app_mines_desc());
     wm_register_app(app_breakout_desc());

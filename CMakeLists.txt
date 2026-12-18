@@ -3,6 +3,15 @@ cmake_minimum_required(VERSION 3.13)
 option(VOS_TARGET_SIM   "Build SDL2 desktop simulator instead of RP2350 PicoCalc firmware" OFF)
 option(VOS_TARGET_TESTS "Build host C unit/integration tests" OFF)
 
+file(GLOB VOS_MPY_PY_C "third_party/micropython_embed/py/*.c")
+set(VOS_MPY_SOURCES
+    ${VOS_MPY_PY_C}
+    third_party/micropython_embed/extmod/modjson.c
+    third_party/micropython_embed/extmod/modrandom.c
+    third_party/micropython_embed/shared/runtime/gchelper_generic.c
+)
+set_source_files_properties(${VOS_MPY_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
+
 if(VOS_TARGET_TESTS)
     project(vos_tests C)
     set(CMAKE_C_STANDARD 11)
@@ -39,6 +48,24 @@ if(VOS_TARGET_TESTS)
     target_compile_definitions(vos_sheet_tests PRIVATE VOS_SIM=1 VOS_TESTS=1)
     target_compile_options(vos_sheet_tests PRIVATE -Wall -Wextra -Werror -O2)
     target_link_libraries(vos_sheet_tests PRIVATE m)
+
+    add_executable(vos_python_tests
+        tests/test_python.c
+        src/python/vos_py.c
+        src/python/modvos.c
+        src/core/vos_fs_common.c
+        src/hal/sim_sdl2/hal_fs_sim.c
+        ${VOS_MPY_SOURCES}
+    )
+    target_include_directories(vos_python_tests PRIVATE
+        src
+        src/python
+        third_party/micropython_embed
+        third_party/micropython_embed/port
+    )
+    target_compile_definitions(vos_python_tests PRIVATE VOS_SIM=1 VOS_TESTS=1)
+    target_compile_options(vos_python_tests PRIVATE -Wall -Wextra -O2)
+    target_link_libraries(vos_python_tests PRIVATE m)
 elseif(VOS_TARGET_SIM)
     project(vos_sim C)
     set(CMAKE_C_STANDARD 11)
@@ -66,6 +93,7 @@ elseif(VOS_TARGET_SIM)
         src/apps/app_sheet.c
         src/apps/app_calc.c
         src/apps/app_timer.c
+        src/apps/app_terminal.c
         src/apps/app_mines.c
         src/apps/app_breakout.c
         src/apps/app_comets.c
@@ -74,10 +102,16 @@ elseif(VOS_TARGET_SIM)
         src/apps/app_settings.c
         src/vscript/vscript_compile.c
         src/vscript/vscript_vm.c
+        src/python/vos_py.c
+        src/python/modvos.c
+        ${VOS_MPY_SOURCES}
     )
 
     target_include_directories(vos_sim PRIVATE
         src
+        src/python
+        third_party/micropython_embed
+        third_party/micropython_embed/port
         ${SDL2_INCLUDE_DIRS}
     )
 
@@ -129,6 +163,7 @@ else()
         src/apps/app_sheet.c
         src/apps/app_calc.c
         src/apps/app_timer.c
+        src/apps/app_terminal.c
         src/apps/app_mines.c
         src/apps/app_breakout.c
         src/apps/app_comets.c
@@ -137,14 +172,20 @@ else()
         src/apps/app_settings.c
         src/vscript/vscript_compile.c
         src/vscript/vscript_vm.c
+        src/python/vos_py.c
+        src/python/modvos.c
+        ${VOS_MPY_SOURCES}
         third_party/fatfs/ff.c
         third_party/fatfs/ffunicode.c
     )
 
     target_include_directories(vos_picocalc PRIVATE
         src
+        src/python
         src/hal/picocalc
         third_party/fatfs
+        third_party/micropython_embed
+        third_party/micropython_embed/port
     )
 
     target_compile_definitions(vos_picocalc PRIVATE VOS_PICOCALC=1)
