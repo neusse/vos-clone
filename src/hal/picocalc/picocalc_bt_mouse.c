@@ -49,6 +49,8 @@ static uint32_t s_report_log_count = 0;
 static btstack_packet_callback_registration_t s_hci_reg;
 static btstack_packet_callback_registration_t s_sm_reg;
 static btstack_timer_source_t s_conn_timer;
+static btstack_timer_source_t s_reconn_timer;
+static bool s_auto_reconnect = false;
 
 static const btstack_tlv_t *s_tlv_impl = NULL;
 static void *s_tlv_ctx = NULL;
@@ -228,6 +230,24 @@ static bool extract_ble_adv_info(const uint8_t *ad_data, uint8_t ad_len,
     return is_hid;
 }
 
+static void start_connect_target(void);
+
+static void on_reconn_timer(btstack_timer_source_t *ts) {
+    (void)ts;
+    if (!s_bt_ready || !s_auto_reconnect || !s_has_bonded) return;
+    if (s_state != VOS_BT_IDLE) return;
+    s_target = s_bonded;
+    start_connect_target();
+}
+
+static void schedule_auto_reconnect(uint32_t delay_ms) {
+    if (!s_auto_reconnect || !s_has_bonded) return;
+    btstack_run_loop_remove_timer(&s_reconn_timer);
+    btstack_run_loop_set_timer(&s_reconn_timer, delay_ms);
+    btstack_run_loop_set_timer_handler(&s_reconn_timer, &on_reconn_timer);
+    btstack_run_loop_add_timer(&s_reconn_timer);
+}
+
 static void on_conn_timeout(btstack_timer_source_t *ts) {
     (void)ts;
     if (s_state == VOS_BT_CONNECTING) {
@@ -235,7 +255,8 @@ static void on_conn_timeout(btstack_timer_source_t *ts) {
             gap_connect_cancel();
         }
         s_state = VOS_BT_IDLE;
-        snprintf(s_status_txt, sizeof(s_status_txt), "Connect timeout");
+        snprintf(s_status_txt, sizeof(s_status_txt), s_auto_reconnect ? "Waiting for mouse..." : "Connect timeout");
+        schedule_auto_reconnect(2500);
     }
 }
 
@@ -275,6 +296,7 @@ static void handle_hids_event(uint8_t packet_type, uint16_t channel, uint8_t *pa
             btstack_run_loop_remove_timer(&s_conn_timer);
             if (st == ERROR_CODE_SUCCESS) {
                 s_state = VOS_BT_CONNECTED;
+                s_auto_reconnect = true;
                 s_report_log_count = 0;
                 save_bonded_mouse(&s_target);
                 snprintf(s_status_txt, sizeof(s_status_txt), "BLE: %.24s", s_target.name);
@@ -287,6 +309,7 @@ static void handle_hids_event(uint8_t packet_type, uint16_t channel, uint8_t *pa
                 if (s_le_handle != HCI_CON_HANDLE_INVALID) {
                     gap_disconnect(s_le_handle);
                 }
+                schedule_auto_reconnect(3000);
             }
             break;
         }
@@ -294,6 +317,7 @@ static void handle_hids_event(uint8_t packet_type, uint16_t channel, uint8_t *pa
             s_hids_cid = 0;
             s_state = VOS_BT_IDLE;
             snprintf(s_status_txt, sizeof(s_status_txt), "Mouse disconnected");
+            schedule_auto_reconnect(2000);
             break;
 
         case GATTSERVICE_SUBEVENT_HID_REPORT: {
@@ -390,6 +414,13 @@ static void handle_sm_event(uint8_t packet_type, uint16_t channel, uint8_t *pack
         case SM_EVENT_REENCRYPTION_COMPLETE:
             if (sm_event_reencryption_complete_get_status(packet) == ERROR_CODE_SUCCESS) {
                 start_hids = true;
+            } else {
+                btstack_run_loop_remove_timer(&s_conn_timer);
+                s_state = VOS_BT_IDLE;
+                snprintf(s_status_txt, sizeof(s_status_txt), "Re-enc failed");
+                if (s_le_handle != HCI_CON_HANDLE_INVALID) {
+                    gap_disconnect(s_le_handle);
+                }
             }
             break;
         default:
@@ -413,6 +444,7 @@ static void handle_hci_event(uint8_t packet_type, uint16_t channel, uint8_t *pac
                 s_state = VOS_BT_IDLE;
                 load_bonded_mouse();
                 if (s_has_bonded) {
+                    s_auto_reconnect = true;
                     s_target = s_bonded;
                     snprintf(s_status_txt, sizeof(s_status_txt), "Reconnecting...");
                     start_connect_target();
@@ -484,7 +516,8 @@ static void handle_hci_event(uint8_t packet_type, uint16_t channel, uint8_t *pac
                 s_le_handle = HCI_CON_HANDLE_INVALID;
                 s_hids_cid = 0;
                 s_state = VOS_BT_IDLE;
-                snprintf(s_status_txt, sizeof(s_status_txt), "Mouse disconnected");
+                snprintf(s_status_txt, sizeof(s_status_txt), s_auto_reconnect ? "Waiting for mouse..." : "Mouse disconnected");
+                schedule_auto_reconnect(2000);
             }
             break;
 
@@ -542,6 +575,8 @@ void vos_bt_mouse_start_scan(void) {
     async_context_t *ctx = cyw43_arch_async_context();
     async_context_acquire_lock_blocking(ctx);
 
+    s_auto_reconnect = false;
+    btstack_run_loop_remove_timer(&s_reconn_timer);
     s_found_count = 0;
     s_state = VOS_BT_SCANNING;
     snprintf(s_status_txt, sizeof(s_status_txt), "Scanning BLE+BT...");
@@ -610,6 +645,8 @@ void vos_bt_mouse_disconnect(void) {
     async_context_t *ctx = cyw43_arch_async_context();
     async_context_acquire_lock_blocking(ctx);
 
+    s_auto_reconnect = false;
+    btstack_run_loop_remove_timer(&s_reconn_timer);
     if (s_le_handle != HCI_CON_HANDLE_INVALID) {
         gap_disconnect(s_le_handle);
     }
@@ -627,6 +664,8 @@ void vos_bt_mouse_forget(void) {
     async_context_t *ctx = cyw43_arch_async_context();
     async_context_acquire_lock_blocking(ctx);
 
+    s_auto_reconnect = false;
+    btstack_run_loop_remove_timer(&s_reconn_timer);
     gap_stop_scan();
     gap_inquiry_stop();
     if (s_le_handle != HCI_CON_HANDLE_INVALID) gap_disconnect(s_le_handle);

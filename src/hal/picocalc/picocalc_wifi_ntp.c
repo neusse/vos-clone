@@ -30,6 +30,11 @@ static int s_ap_count = 0;
 
 static uint32_t s_connect_start_ms = 0;
 static bool s_auto_ntp_pending = false;
+static uint32_t s_auto_ntp_after_ms = 0;
+static bool s_boot_wifi_pending = false;
+static uint32_t s_boot_wifi_after_ms = 0;
+static char s_boot_ssid[64] = "";
+static char s_boot_pass[64] = "";
 
 /* NTP + AON RTC state */
 static volatile vos_ntp_state_t s_ntp_state = VOS_NTP_IDLE;
@@ -44,6 +49,8 @@ static uint32_t s_ntp_start_ms = 0;
 static int s_ntp_retries_left = 0;
 static bool s_ntp_manual = false;
 static volatile bool s_time_synced = false;
+static volatile int64_t s_sync_utc_base = 0;
+static volatile uint32_t s_sync_ms_base = 0;
 
 static int scan_result_cb(void *env, const cyw43_ev_scan_result_t *res) {
     (void)env;
@@ -126,8 +133,10 @@ static void ntp_dns_cb(const char *hostname, const ip_addr_t *ipaddr, void *arg)
         s_ntp_addr = *ipaddr;
         ntp_send_request_locked(&s_ntp_addr);
     } else {
-        s_ntp_state = VOS_NTP_ERROR;
-        snprintf(s_ntp_status, sizeof(s_ntp_status), "DNS failed");
+        /* Fallback directly to Cloudflare public NTP IPv4 (162.159.200.1) if DNS fails */
+        IP4_ADDR(ip_2_ip4(&s_ntp_addr), 162, 159, 200, 1);
+        snprintf(s_ntp_status, sizeof(s_ntp_status), "NTP fallback IP");
+        ntp_send_request_locked(&s_ntp_addr);
     }
 }
 
@@ -175,6 +184,18 @@ int vos_net_get_scan_results(vos_wifi_ap_t *out, int max_count) {
 bool vos_net_connect(const char *ssid, const char *pass) {
     if (!ssid || !ssid[0] || s_wifi_state == VOS_WIFI_OFF) return false;
 
+    /* If called during the first 1.5s of boot, defer slightly so CYW43439 BT HCI
+     * finishes powering up cleanly before Wi-Fi STA join starts. */
+    if (hal_millis() < 1500u) {
+        snprintf(s_boot_ssid, sizeof(s_boot_ssid), "%s", ssid);
+        snprintf(s_boot_pass, sizeof(s_boot_pass), "%s", pass ? pass : "");
+        s_boot_wifi_pending = true;
+        s_boot_wifi_after_ms = 1600u;
+        snprintf(s_wifi_status, sizeof(s_wifi_status), "Auto-joining...");
+        return true;
+    }
+
+    s_boot_wifi_pending = false;
     if (vos_bt_mouse_state() == VOS_BT_SCANNING) {
         vos_bt_mouse_stop_scan();
     }
@@ -218,8 +239,9 @@ static void start_ntp_internal(bool manual) {
 
     cyw43_arch_lwip_begin();
     if (!s_ntp_pcb) {
-        s_ntp_pcb = udp_new_ip_type(IPADDR_TYPE_ANY);
+        s_ntp_pcb = udp_new_ip_type(IPADDR_TYPE_V4);
         if (s_ntp_pcb) {
+            (void)udp_bind(s_ntp_pcb, IP_ADDR_ANY, 0);
             udp_recv(s_ntp_pcb, ntp_recv_cb, NULL);
         }
     }
@@ -230,13 +252,19 @@ static void start_ntp_internal(bool manual) {
         return;
     }
 
-    const char *host = s_ntp_server[0] ? s_ntp_server : "pool.ntp.org";
-    err_t err = dns_gethostbyname(host, &s_ntp_addr, ntp_dns_cb, NULL);
-    if (err == ERR_OK) {
+    if (s_ntp_retries_left == 0) {
+        /* Final retry uses Cloudflare direct IPv4 NTP (162.159.200.1) bypassing DNS */
+        IP4_ADDR(ip_2_ip4(&s_ntp_addr), 162, 159, 200, 1);
         ntp_send_request_locked(&s_ntp_addr);
-    } else if (err != ERR_INPROGRESS) {
-        s_ntp_state = VOS_NTP_ERROR;
-        snprintf(s_ntp_status, sizeof(s_ntp_status), "DNS err (%d)", (int)err);
+    } else {
+        const char *host = s_ntp_server[0] ? s_ntp_server : "pool.ntp.org";
+        err_t err = dns_gethostbyname(host, &s_ntp_addr, ntp_dns_cb, NULL);
+        if (err == ERR_OK) {
+            ntp_send_request_locked(&s_ntp_addr);
+        } else if (err != ERR_INPROGRESS) {
+            IP4_ADDR(ip_2_ip4(&s_ntp_addr), 162, 159, 200, 1);
+            ntp_send_request_locked(&s_ntp_addr);
+        }
     }
     cyw43_arch_lwip_end();
 }
@@ -251,6 +279,12 @@ void vos_net_poll(void) {
     if (s_wifi_state == VOS_WIFI_OFF) return;
 
     uint32_t now = hal_millis();
+
+    if (s_boot_wifi_pending && now >= s_boot_wifi_after_ms) {
+        s_boot_wifi_pending = false;
+        (void)vos_net_connect(s_boot_ssid, s_boot_pass);
+        return;
+    }
 
     if (s_wifi_state == VOS_WIFI_SCANNING) {
         cyw43_arch_lwip_begin();
@@ -281,19 +315,18 @@ void vos_net_poll(void) {
             snprintf(s_wifi_status, sizeof(s_wifi_status), "IP %s", s_ip_str);
             printf("V OS Wi-Fi connected: %s\n", s_ip_str);
 
-            /* Automatically sync hardware AON RTC via NTP on connect */
+            /* Schedule automatic NTP sync 700 ms after DHCP IP so ARP/DNS is ready */
             if (s_auto_ntp_pending) {
-                s_auto_ntp_pending = false;
-                s_ntp_retries_left = 2;
-                start_ntp_internal(false);
+                s_auto_ntp_after_ms = now + 700u;
             }
-        } else if (st == CYW43_LINK_BADAUTH) {
+        } else if (now - s_connect_start_ms > 2000u && st == CYW43_LINK_BADAUTH) {
             s_wifi_state = VOS_WIFI_ERROR;
             snprintf(s_wifi_status, sizeof(s_wifi_status), "Bad password");
-        } else if (st == CYW43_LINK_NONET) {
+        } else if (now - s_connect_start_ms > 2000u && st == CYW43_LINK_NONET) {
             s_wifi_state = VOS_WIFI_ERROR;
             snprintf(s_wifi_status, sizeof(s_wifi_status), "SSID not found");
-        } else if (st == CYW43_LINK_FAIL || (now - s_connect_start_ms > WIFI_TIMEOUT_MS)) {
+        } else if ((now - s_connect_start_ms > 2500u && st == CYW43_LINK_FAIL) ||
+                   (now - s_connect_start_ms > WIFI_TIMEOUT_MS)) {
             s_wifi_state = VOS_WIFI_ERROR;
             snprintf(s_wifi_status, sizeof(s_wifi_status), "Connect failed");
         }
@@ -302,7 +335,12 @@ void vos_net_poll(void) {
         if (st != CYW43_LINK_UP) {
             s_wifi_state = VOS_WIFI_IDLE;
             s_ip_str[0] = '\0';
+            s_auto_ntp_pending = false;
             snprintf(s_wifi_status, sizeof(s_wifi_status), "Link lost");
+        } else if (s_auto_ntp_pending && now >= s_auto_ntp_after_ms) {
+            s_auto_ntp_pending = false;
+            s_ntp_retries_left = 2;
+            start_ntp_internal(false);
         }
     }
 
@@ -369,26 +407,32 @@ const char *vos_net_ntp_status_text(void) {
 }
 
 bool vos_time_is_synced(void) {
-    return s_time_synced && aon_timer_is_running();
+    return s_time_synced;
 }
 
 void vos_time_set_utc_epoch(int64_t epoch_sec) {
+    s_sync_utc_base = epoch_sec;
+    s_sync_ms_base = hal_millis();
     struct timespec ts;
     ts.tv_sec = (time_t)epoch_sec;
     ts.tv_nsec = 0;
     if (aon_timer_is_running()) {
-        aon_timer_set_time(&ts);
+        (void)aon_timer_set_time(&ts);
     } else {
-        aon_timer_start(&ts);
+        (void)aon_timer_start(&ts);
     }
     s_time_synced = true;
 }
 
 int64_t vos_time_utc_epoch(void) {
-    if (!aon_timer_is_running()) return 0;
-    struct timespec ts = {0, 0};
-    if (!aon_timer_get_time(&ts)) return 0;
-    return (int64_t)ts.tv_sec;
+    if (!s_time_synced) return 0;
+    if (aon_timer_is_running()) {
+        struct timespec ts = {0, 0};
+        if (aon_timer_get_time(&ts) && ts.tv_sec > 1700000000) {
+            return (int64_t)ts.tv_sec;
+        }
+    }
+    return s_sync_utc_base + (int64_t)((hal_millis() - s_sync_ms_base) / 1000u);
 }
 
 bool vos_time_get_local(vos_datetime_t *out) {

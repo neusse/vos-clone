@@ -135,11 +135,13 @@ bool hal_poll_event(vos_event_t *evt) {
         return true;
     }
 
-    /* Auto-switch keyboard to Key Mode when a physical BT mouse connects */
+    /* Auto-switch keyboard to Key Mode when BT mouse connects, and back to Cursor Mode if it sleeps */
     bool bt_conn = (vos_bt_mouse_state() == VOS_BT_CONNECTED);
     if (bt_conn && !s_bt_was_connected) {
         s_cursor_mode = false;
         picocalc_audio_beep(1318, 30);
+    } else if (!bt_conn && s_bt_was_connected) {
+        s_cursor_mode = true;
     }
     s_bt_was_connected = bt_conn;
 
