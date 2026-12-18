@@ -10,6 +10,7 @@ const vos_app_desc_t *app_sheet_desc(void);
 const vos_app_desc_t *app_calc_desc(void);
 const vos_app_desc_t *app_timer_desc(void);
 const vos_app_desc_t *app_terminal_desc(void);
+const vos_app_desc_t *app_ftp_desc(void);
 const vos_app_desc_t *app_mines_desc(void);
 const vos_app_desc_t *app_breakout_desc(void);
 const vos_app_desc_t *app_comets_desc(void);

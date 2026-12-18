@@ -2,6 +2,7 @@
 #include "core/vos_fs.h"
 #include "core/vos_config.h"
 #include "core/vos_net.h"
+#include "core/vos_ftp.h"
 #include "gui/wm.h"
 #include "apps/apps.h"
 #include "python/vos_py.h"
@@ -45,6 +46,7 @@ int main(void) {
     wm_register_app(app_calc_desc());
     wm_register_app(app_timer_desc());
     wm_register_app(app_terminal_desc());
+    wm_register_app(app_ftp_desc());
     wm_register_app(app_notepad_desc());
     wm_register_app(app_mines_desc());
     wm_register_app(app_breakout_desc());
@@ -61,6 +63,7 @@ int main(void) {
     while (running) {
         vos_fs_poll();
         vos_net_poll();
+        vos_ftp_poll();
         app_timer_tick();
 
         vos_event_t evt;
@@ -81,6 +84,7 @@ int main(void) {
         }
     }
 
+    vos_ftp_stop();
     vos_fs_unmount();
     hal_shutdown();
     return 0;

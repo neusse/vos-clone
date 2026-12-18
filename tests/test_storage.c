@@ -2,6 +2,7 @@
 #include "core/vos_config.h"
 #include "core/vos_net.h"
 #include "core/vos_screenshot.h"
+#include "core/vos_ftp.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -334,6 +335,123 @@ static void test_screenshot_bmp_export(void) {
     cleanup_temp_root();
 }
 
+typedef struct {
+    char ctrl_out[4096];
+    size_t ctrl_len;
+    uint8_t data_out[4096];
+    size_t data_len;
+    bool data_connected;
+    bool data_listening;
+} mock_ftp_tr_t;
+
+static void mock_ctrl_send(void *ctx, const char *data, size_t len) {
+    mock_ftp_tr_t *m = (mock_ftp_tr_t *)ctx;
+    for (size_t i = 0; i < len && m->ctrl_len + 1 < sizeof(m->ctrl_out); i++) {
+        m->ctrl_out[m->ctrl_len++] = data[i];
+    }
+    m->ctrl_out[m->ctrl_len] = '\0';
+}
+static void mock_ctrl_close(void *ctx) { (void)ctx; }
+static bool mock_data_listen(void *ctx, uint8_t ip[4], uint16_t *port) {
+    mock_ftp_tr_t *m = (mock_ftp_tr_t *)ctx;
+    ip[0] = 192; ip[1] = 168; ip[2] = 1; ip[3] = 50;
+    *port = 50001;
+    m->data_listening = true;
+    m->data_connected = false;
+    m->data_len = 0;
+    return true;
+}
+static bool mock_data_is_conn(void *ctx) { return ((mock_ftp_tr_t *)ctx)->data_connected; }
+static size_t mock_data_avail(void *ctx) { return ((mock_ftp_tr_t *)ctx)->data_connected ? 2048u : 0u; }
+static bool mock_data_send(void *ctx, const uint8_t *data, size_t len) {
+    mock_ftp_tr_t *m = (mock_ftp_tr_t *)ctx;
+    if (m->data_len + len > sizeof(m->data_out)) return false;
+    memcpy(m->data_out + m->data_len, data, len);
+    m->data_len += len;
+    return true;
+}
+static void mock_data_close(void *ctx) {
+    mock_ftp_tr_t *m = (mock_ftp_tr_t *)ctx;
+    m->data_connected = false;
+    m->data_listening = false;
+}
+
+static void ftp_send_cmd(vos_ftp_session_t *s, mock_ftp_tr_t *m, const char *cmd) {
+    m->ctrl_out[0] = '\0';
+    m->ctrl_len = 0;
+    vos_ftp_session_on_ctrl_rx(s, (const uint8_t *)cmd, strlen(cmd));
+}
+
+static void test_ftp_session_pasv_list_stor_retr_and_safety(void) {
+    setup_temp_root();
+    ASSERT_EQ_INT(VOS_FS_OK, vos_fs_mount());
+    ASSERT_EQ_INT(VOS_FS_OK, vos_fs_ensure_layout());
+
+    mock_ftp_tr_t m;
+    memset(&m, 0, sizeof(m));
+    vos_ftp_transport_t tr = {
+        .ctx = &m,
+        .ctrl_send = mock_ctrl_send,
+        .ctrl_close = mock_ctrl_close,
+        .data_listen = mock_data_listen,
+        .data_is_connected = mock_data_is_conn,
+        .data_send_avail = mock_data_avail,
+        .data_send = mock_data_send,
+        .data_close = mock_data_close,
+    };
+
+    vos_ftp_session_t *s = vos_ftp_session_create(&tr);
+    ASSERT_TRUE(s != NULL);
+    ASSERT_TRUE(strstr(m.ctrl_out, "220 ") != NULL);
+
+    /* Auth check */
+    ftp_send_cmd(s, &m, "USER picocalc\r\n");
+    ASSERT_TRUE(strstr(m.ctrl_out, "331 ") != NULL);
+    ftp_send_cmd(s, &m, "PASS wrong\r\n");
+    ASSERT_TRUE(strstr(m.ctrl_out, "530 ") != NULL);
+    ftp_send_cmd(s, &m, "PASS picocalc\r\n");
+    ASSERT_TRUE(strstr(m.ctrl_out, "230 ") != NULL);
+
+    /* PASV + LIST where client connects AFTER sending LIST (no 425 race!) */
+    ftp_send_cmd(s, &m, "PASV\r\n");
+    ASSERT_TRUE(strstr(m.ctrl_out, "227 Entering Passive Mode (192,168,1,50,195,81)") != NULL);
+    ftp_send_cmd(s, &m, "LIST\r\n");
+    m.data_connected = true;
+    vos_ftp_session_on_data_connected(s);
+    ASSERT_TRUE(strstr(m.ctrl_out, "150 ") != NULL);
+    ASSERT_TRUE(strstr(m.ctrl_out, "226 ") != NULL);
+    m.data_out[m.data_len] = '\0';
+    ASSERT_TRUE(strstr((char *)m.data_out, "Images") != NULL);
+    ASSERT_TRUE(strstr((char *)m.data_out, "Python") != NULL);
+
+    /* STOR upload into /Images/test.txt */
+    ftp_send_cmd(s, &m, "CWD /Images\r\n");
+    ASSERT_TRUE(strstr(m.ctrl_out, "250 ") != NULL);
+    ftp_send_cmd(s, &m, "PASV\r\n");
+    m.data_connected = true;
+    vos_ftp_session_on_data_connected(s);
+    ftp_send_cmd(s, &m, "STOR test.txt\r\n");
+    ASSERT_TRUE(strstr(m.ctrl_out, "150 ") != NULL);
+    const char *body = "HELLO_PICOCALC_FTP";
+    vos_ftp_session_on_data_rx(s, (const uint8_t *)body, strlen(body));
+    vos_ftp_session_on_data_eof(s);
+    ASSERT_TRUE(strstr(m.ctrl_out, "226 ") != NULL);
+
+    /* SIZE + RETR round-trip */
+    ftp_send_cmd(s, &m, "SIZE test.txt\r\n");
+    ASSERT_TRUE(strstr(m.ctrl_out, "213 18") != NULL);
+    ftp_send_cmd(s, &m, "PASV\r\n");
+    m.data_connected = true;
+    ftp_send_cmd(s, &m, "RETR test.txt\r\n");
+    ASSERT_TRUE(strstr(m.ctrl_out, "226 ") != NULL);
+    ASSERT_EQ_INT((int)strlen(body), (int)m.data_len);
+    ASSERT_TRUE(memcmp(m.data_out, body, strlen(body)) == 0);
+    ASSERT_EQ_INT(2, (int)vos_ftp_session_transfers(s));
+
+    vos_ftp_session_destroy(s);
+    cleanup_temp_root();
+}
+
 int main(void) {
     printf("Running V OS storage & config tests...\n");
     RUN_TEST(test_path_normalization_and_jail_escape);
@@ -343,6 +461,7 @@ int main(void) {
     RUN_TEST(test_config_defaults_save_load_and_clamping);
     RUN_TEST(test_ntp_parser_calendar_and_fattime);
     RUN_TEST(test_screenshot_bmp_export);
+    RUN_TEST(test_ftp_session_pasv_list_stor_retr_and_safety);
 
     printf("\nResult: %d/%d passed\n", s_tests_run - s_tests_failed, s_tests_run);
     return (s_tests_failed == 0) ? 0 : 1;
