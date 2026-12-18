@@ -24,14 +24,19 @@ struct vos_ftp_session {
 
     bool pasv_ready;
     vos_ftp_data_op_t data_op;
+    bool sent_150;
     bool data_started;
 
     /* Active transfer handles */
     vos_dir_t  *list_dir;
+    bool        list_eof;
+    uint32_t    list_entries;
     vos_file_t *xfer_file;
     char        stor_target[VOS_FS_MAX_PATH];
     bool        stor_error;
     uint8_t     retr_buf[FTP_CHUNK_BYTES];
+    size_t      pending_off;
+    size_t      pending_len;
 
     uint32_t transfers;
 };
@@ -73,53 +78,110 @@ static void cleanup_data_handles(vos_ftp_session_t *s, bool abort_stor) {
         }
     }
     s->data_op = VOS_FTP_DATA_NONE;
+    s->sent_150 = false;
     s->data_started = false;
     s->pasv_ready = false;
+    s->list_eof = false;
+    s->list_entries = 0;
+    s->pending_off = 0;
+    s->pending_len = 0;
     s->stor_target[0] = '\0';
     s->stor_error = false;
 }
 
+static bool flush_pending_data(vos_ftp_session_t *s) {
+    if (s->pending_off >= s->pending_len) {
+        s->pending_off = 0;
+        s->pending_len = 0;
+        return true;
+    }
+    if (!s->tr.data_send || !s->tr.data_send_avail) return false;
+    size_t rem = s->pending_len - s->pending_off;
+    size_t avail = s->tr.data_send_avail(s->tr.ctx);
+    if (avail == 0) return false;
+    size_t chunk = rem < avail ? rem : avail;
+    if (!s->tr.data_send(s->tr.ctx, s->retr_buf + s->pending_off, chunk)) {
+        return false;
+    }
+    s->pending_off += chunk;
+    if (s->pending_off >= s->pending_len) {
+        s->pending_off = 0;
+        s->pending_len = 0;
+        return true;
+    }
+    return false;
+}
+
 static void begin_data_transfer_if_ready(vos_ftp_session_t *s) {
-    if (s->data_op == VOS_FTP_DATA_NONE || s->data_started) return;
+    if (s->data_op == VOS_FTP_DATA_NONE) return;
+    if (!s->sent_150) {
+        s->sent_150 = true;
+        vos_log("FTP", "150 start op=%d conn=%d",
+                (int)s->data_op,
+                (s->tr.data_is_connected && s->tr.data_is_connected(s->tr.ctx)) ? 1 : 0);
+        ctrl_reply(s, "150 Opening BINARY mode data connection.\r\n");
+    }
+    if (s->data_started) return;
     if (!s->tr.data_is_connected || !s->tr.data_is_connected(s->tr.ctx)) return;
 
     s->data_started = true;
-    ctrl_reply(s, "150 Opening BINARY mode data connection.\r\n");
     vos_ftp_session_poll(s);
 }
 
 static void pump_list(vos_ftp_session_t *s) {
     if (!s->list_dir || !s->tr.data_send || !s->tr.data_send_avail) return;
 
-    while (s->tr.data_send_avail(s->tr.ctx) >= 128u) {
-        vos_fs_dirent_t ent;
-        bool has = false;
-        if (vos_fs_readdir(s->list_dir, &ent, &has) != VOS_FS_OK || !has) {
-            vos_fs_closedir(s->list_dir);
-            s->list_dir = NULL;
+    for (int rounds = 0; rounds < 4; rounds++) {
+        if (!flush_pending_data(s)) return;
+
+        if (s->list_eof) {
+            uint32_t count = s->list_entries;
+            cleanup_data_handles(s, false);
             if (s->tr.data_close) s->tr.data_close(s->tr.ctx);
-            s->data_op = VOS_FTP_DATA_NONE;
-            s->data_started = false;
-            s->pasv_ready = false;
+            vos_log("FTP", "226 LIST done (%u entries)", (unsigned)count);
             ctrl_reply(s, "226 Directory send OK.\r\n");
             return;
         }
-        char row[320];
-        int n;
-        if (s->data_op == VOS_FTP_DATA_NLST) {
-            n = snprintf(row, sizeof(row), "%s\r\n", ent.name);
-        } else {
-            /* Standard Unix ls -l format understood by FileZilla, WinSCP, Windows Explorer */
-            n = snprintf(row, sizeof(row),
-                         "%s 1 vos vos %10u Jan 01 00:00 %s\r\n",
-                         ent.is_dir ? "drwxr-xr-x" : "-rw-r--r--",
-                         ent.is_dir ? 0u : (unsigned)ent.size,
-                         ent.name);
-        }
-        if (n > 0) {
-            if (!s->tr.data_send(s->tr.ctx, (const uint8_t *)row, (size_t)n)) {
-                return;
+
+        /* Batch multiple directory rows into retr_buf (1 KB) to avoid tiny TCP segments */
+        while (sizeof(s->retr_buf) - s->pending_len >= 256u) {
+            vos_fs_dirent_t ent;
+            bool has = false;
+            if (vos_fs_readdir(s->list_dir, &ent, &has) != VOS_FS_OK || !has) {
+                s->list_eof = true;
+                break;
             }
+            int n;
+            if (s->data_op == VOS_FTP_DATA_NLST) {
+                n = snprintf((char *)(s->retr_buf + s->pending_len),
+                             sizeof(s->retr_buf) - s->pending_len,
+                             "%s\r\n", ent.name);
+            } else {
+                /* Standard Unix ls -l format understood by FileZilla, WinSCP, Windows Explorer */
+                n = snprintf((char *)(s->retr_buf + s->pending_len),
+                             sizeof(s->retr_buf) - s->pending_len,
+                             "%s 1 vos vos %10u Jan 01 00:00 %s\r\n",
+                             ent.is_dir ? "drwxr-xr-x" : "-rw-r--r--",
+                             ent.is_dir ? 0u : (unsigned)ent.size,
+                             ent.name);
+            }
+            if (n > 0) {
+                size_t cap = sizeof(s->retr_buf) - s->pending_len;
+                s->pending_len += ((size_t)n < cap) ? (size_t)n : (cap - 1u);
+                s->list_entries++;
+            }
+        }
+
+        if (s->pending_len > 0) {
+            if (!flush_pending_data(s)) return;
+        }
+        if (s->list_eof && s->pending_len == 0) {
+            uint32_t count = s->list_entries;
+            cleanup_data_handles(s, false);
+            if (s->tr.data_close) s->tr.data_close(s->tr.ctx);
+            vos_log("FTP", "226 LIST done (%u entries)", (unsigned)count);
+            ctrl_reply(s, "226 Directory send OK.\r\n");
+            return;
         }
     }
 }
@@ -129,6 +191,8 @@ static void pump_retr(vos_ftp_session_t *s) {
 
     /* Send up to 4 chunks per poll tick so UI & input stay smooth during large files */
     for (int chunks = 0; chunks < 4; chunks++) {
+        if (!flush_pending_data(s)) return;
+
         size_t avail = s->tr.data_send_avail(s->tr.ctx);
         if (avail < 256u) return;
         size_t want = avail < sizeof(s->retr_buf) ? avail : sizeof(s->retr_buf);
@@ -137,6 +201,7 @@ static void pump_retr(vos_ftp_session_t *s) {
         if (err != VOS_FS_OK) {
             cleanup_data_handles(s, false);
             if (s->tr.data_close) s->tr.data_close(s->tr.ctx);
+            vos_log("FTP", "451 RETR read err=%d", (int)err);
             ctrl_reply(s, "451 Read error.\r\n");
             return;
         }
@@ -144,12 +209,13 @@ static void pump_retr(vos_ftp_session_t *s) {
             cleanup_data_handles(s, false);
             if (s->tr.data_close) s->tr.data_close(s->tr.ctx);
             s->transfers++;
+            vos_log("FTP", "226 RETR complete");
             ctrl_reply(s, "226 Transfer complete.\r\n");
             return;
         }
-        if (!s->tr.data_send(s->tr.ctx, s->retr_buf, got)) {
-            return;
-        }
+        s->pending_off = 0;
+        s->pending_len = got;
+        if (!flush_pending_data(s)) return;
     }
 }
 
@@ -267,8 +333,10 @@ static void handle_command(vos_ftp_session_t *s, char *line) {
                      "227 Entering Passive Mode (%u,%u,%u,%u,%u,%u).\r\n",
                      ip[0], ip[1], ip[2], ip[3],
                      (unsigned)((port >> 8) & 0xFFu), (unsigned)(port & 0xFFu));
+            vos_log("FTP", "227 PASV %u.%u.%u.%u:%u", ip[0], ip[1], ip[2], ip[3], (unsigned)port);
             ctrl_reply(s, resp);
         } else {
+            vos_log("FTP", "425 PASV listen failed");
             ctrl_reply(s, "425 Cannot open passive connection.\r\n");
         }
         return;
@@ -305,7 +373,12 @@ static void handle_command(vos_ftp_session_t *s, char *line) {
             return;
         }
         s->list_dir = d;
+        s->list_eof = false;
+        s->list_entries = 0;
+        s->pending_off = 0;
+        s->pending_len = 0;
         s->data_op = (strcmp(verb, "NLST") == 0) ? VOS_FTP_DATA_NLST : VOS_FTP_DATA_LIST;
+        s->sent_150 = false;
         s->data_started = false;
         begin_data_transfer_if_ready(s);
         return;
@@ -323,7 +396,10 @@ static void handle_command(vos_ftp_session_t *s, char *line) {
             return;
         }
         s->xfer_file = f;
+        s->pending_off = 0;
+        s->pending_len = 0;
         s->data_op = VOS_FTP_DATA_RETR;
+        s->sent_150 = false;
         s->data_started = false;
         begin_data_transfer_if_ready(s);
         return;
@@ -348,7 +424,10 @@ static void handle_command(vos_ftp_session_t *s, char *line) {
         s->xfer_file = f;
         snprintf(s->stor_target, sizeof(s->stor_target), "%s", target);
         s->stor_error = false;
+        s->pending_off = 0;
+        s->pending_len = 0;
         s->data_op = VOS_FTP_DATA_STOR;
+        s->sent_150 = false;
         s->data_started = false;
         begin_data_transfer_if_ready(s);
         return;
@@ -451,7 +530,16 @@ void vos_ftp_session_on_data_rx(vos_ftp_session_t *s, const uint8_t *data, size_
 }
 
 void vos_ftp_session_on_data_eof(vos_ftp_session_t *s) {
-    if (!s || s->data_op != VOS_FTP_DATA_STOR) return;
+    if (!s || s->data_op == VOS_FTP_DATA_NONE) return;
+
+    if (s->data_op != VOS_FTP_DATA_STOR) {
+        /* Peer closed data channel unexpectedly during LIST/RETR */
+        cleanup_data_handles(s, false);
+        if (s->tr.data_close) s->tr.data_close(s->tr.ctx);
+        vos_log("FTP", "426 data channel closed early");
+        ctrl_reply(s, "426 Connection closed; transfer aborted.\r\n");
+        return;
+    }
 
     bool err = s->stor_error;
     char target[VOS_FS_MAX_PATH];
@@ -464,8 +552,11 @@ void vos_ftp_session_on_data_eof(vos_ftp_session_t *s) {
     if (s->tr.data_close) s->tr.data_close(s->tr.ctx);
 
     s->data_op = VOS_FTP_DATA_NONE;
+    s->sent_150 = false;
     s->data_started = false;
     s->pasv_ready = false;
+    s->pending_off = 0;
+    s->pending_len = 0;
     s->stor_target[0] = '\0';
     s->stor_error = false;
 
