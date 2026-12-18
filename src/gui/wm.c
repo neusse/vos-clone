@@ -3,6 +3,7 @@
 #include "gui/modal.h"
 #include "core/vos_bt_mouse.h"
 #include "core/vos_net.h"
+#include "core/vos_screenshot.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -44,6 +45,12 @@ static vos_ntp_state_t s_last_ntp = VOS_NTP_IDLE;
 /* Optional background countdown badge in Taskbar */
 static char s_timer_badge[12];
 static bool s_timer_alerting = false;
+
+/* Transient top-center toast notification (e.g. F10 screenshot saved) */
+static char     s_toast_text[40];
+static bool     s_toast_err = false;
+static uint32_t s_toast_until_ms = 0;
+static bool     s_toast_visible = false;
 
 static const char *CAT_NAMES[VOS_CAT_COUNT] = {
     "Utilities",
@@ -110,8 +117,53 @@ void wm_set_timer_badge(const char *text, bool alerting) {
     }
 }
 
+void wm_show_toast(const char *text, bool is_error) {
+    if (!text || !text[0]) {
+        s_toast_visible = false;
+        s_dirty = true;
+        return;
+    }
+    snprintf(s_toast_text, sizeof(s_toast_text), "%.39s", text);
+    s_toast_err = is_error;
+    s_toast_until_ms = hal_millis() + 2200u;
+    s_toast_visible = true;
+    s_dirty = true;
+}
+
+bool wm_take_screenshot(char *out_path, size_t out_path_size) {
+    char saved[VOS_FS_MAX_PATH];
+    saved[0] = '\0';
+    vos_fs_err_t err = vos_screenshot_save(hal_framebuffer(), VOS_SCREEN_W, VOS_SCREEN_H,
+                                           saved, sizeof(saved));
+    if (err == VOS_FS_OK) {
+        if (out_path && out_path_size > 0) {
+            snprintf(out_path, out_path_size, "%s", saved);
+        }
+        const char *base = strrchr(saved, '/');
+        base = base ? base + 1 : saved;
+        char msg[40];
+        snprintf(msg, sizeof(msg), "Saved %.28s", base);
+        wm_show_toast(msg, false);
+        hal_beep(1480, 25);
+        return true;
+    }
+    if (err == VOS_FS_ERR_NO_MEDIA) {
+        wm_show_toast("Screenshot: No SD Card!", true);
+    } else {
+        wm_show_toast("Screenshot failed!", true);
+    }
+    hal_beep(260, 50);
+    return false;
+}
+
 bool wm_needs_redraw(void) {
     if (s_dirty) return true;
+
+    /* Expire transient toast banner cleanly */
+    if (s_toast_visible && (int32_t)(hal_millis() - s_toast_until_ms) >= 0) {
+        s_toast_visible = false;
+        return true;
+    }
 
     /* Check pointer / cursor mode changes */
     int16_t px = 0, py = 0;
@@ -150,6 +202,7 @@ void wm_init(void) {
     s_drag_slot = -1;
     s_timer_badge[0] = '\0';
     s_timer_alerting = false;
+    s_toast_visible = false;
     s_dirty = true;
     modal_init();
     wm_set_theme(0);
@@ -347,6 +400,12 @@ bool wm_handle_event(const vos_event_t *evt) {
     if (!evt) return true;
     if (evt->type == VOS_EVT_QUIT) return false;
     s_dirty = true;
+
+    /* Global F10 screenshot capture (works everywhere, even over menus/modals) */
+    if (evt->type == VOS_EVT_KEY_DOWN && evt->key == VOS_KEY_F10) {
+        (void)wm_take_screenshot(NULL, 0);
+        return true;
+    }
 
     /* Active modal intercepts all input until closed */
     if (modal_is_open()) {
@@ -962,6 +1021,22 @@ void wm_render(void) {
     draw_taskbar();
     draw_menus();
     modal_render(&s_theme);
+
+    if (s_toast_visible) {
+        if ((int32_t)(hal_millis() - s_toast_until_ms) >= 0) {
+            s_toast_visible = false;
+        } else {
+            int16_t tw = (int16_t)(strlen(s_toast_text) * 8 + 16);
+            if (tw < 120) tw = 120;
+            if (tw > VOS_SCREEN_W - 12) tw = VOS_SCREEN_W - 12;
+            int16_t tx = (int16_t)((VOS_SCREEN_W - tw) / 2);
+            int16_t ty = 6;
+            gfx_reset_clip();
+            gfx_fill_rect((int16_t)(tx + 2), (int16_t)(ty + 2), tw, 18, vos_rgb(10, 12, 16));
+            gfx_panel_raised(tx, ty, tw, 18, &s_theme, s_toast_err ? s_theme.danger : s_theme.accent);
+            gfx_text_centered(tx, ty, tw, 18, s_toast_text, s_theme.title_text);
+        }
+    }
 
     int16_t px = 0, py = 0;
     bool cm = false;

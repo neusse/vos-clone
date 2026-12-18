@@ -228,7 +228,7 @@ static void term_exec_shell(const char *line) {
     if (strcmp(cmd, "help") == 0) {
         term_puts("Commands: python run ls cd pwd cat\n");
         term_puts("  edit mkdir rm demo date wifi ntp\n");
-        term_puts("  free open clear\n");
+        term_puts("  shot free open clear\n");
     } else if (strcmp(cmd, "python") == 0 || strcmp(cmd, "py") == 0) {
         if (arg[0]) {
             char p[VOS_FS_MAX_PATH];
@@ -350,6 +350,15 @@ static void term_exec_shell(const char *line) {
         term_puts("NTP: ");
         term_puts(vos_net_ntp_status_text());
         term_puts("\n");
+    } else if (strcmp(cmd, "shot") == 0) {
+        char path[VOS_FS_MAX_PATH];
+        if (wm_take_screenshot(path, sizeof(path))) {
+            term_puts("Saved ");
+            term_puts(path);
+            term_puts("\n");
+        } else {
+            term_puts("Screenshot failed (check SD).\n");
+        }
     } else if (strcmp(cmd, "free") == 0) {
         vos_hw_info_t hw;
         hal_get_hw_info(&hw);

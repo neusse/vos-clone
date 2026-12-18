@@ -48,6 +48,11 @@ static uint16_t map_sdl_key(SDL_Keycode sym, uint16_t mod) {
         case SDLK_F3:       return VOS_KEY_F3;
         case SDLK_F4:       return VOS_KEY_F4;
         case SDLK_F5:       return VOS_KEY_F5;
+        case SDLK_F6:       return VOS_KEY_F6;
+        case SDLK_F7:       return VOS_KEY_F7;
+        case SDLK_F8:       return VOS_KEY_F8;
+        case SDLK_F9:       return VOS_KEY_F9;
+        case SDLK_F10:      return VOS_KEY_F10;
         default: break;
     }
 

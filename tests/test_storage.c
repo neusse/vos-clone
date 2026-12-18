@@ -1,6 +1,7 @@
 #include "core/vos_fs.h"
 #include "core/vos_config.h"
 #include "core/vos_net.h"
+#include "core/vos_screenshot.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -286,6 +287,53 @@ static void test_ntp_parser_calendar_and_fattime(void) {
     ASSERT_TRUE(!vos_ntp_parse_packet(pkt, sizeof(pkt), &parsed));
 }
 
+static void test_screenshot_bmp_export(void) {
+    setup_temp_root();
+    ASSERT_EQ_INT(VOS_FS_OK, vos_fs_mount());
+    ASSERT_EQ_INT(VOS_FS_OK, vos_fs_ensure_layout());
+
+    /* Small 4x2 synthetic RGB565 image:
+     * (0,0) = pure Red (0xF800), (3,1) = pure Blue (0x001F) */
+    uint16_t fb[4 * 2];
+    memset(fb, 0, sizeof(fb));
+    fb[0] = 0xF800u; /* top-left red */
+    fb[7] = 0x001Fu; /* bottom-right blue */
+
+    char path1[VOS_FS_MAX_PATH] = "";
+    char path2[VOS_FS_MAX_PATH] = "";
+    ASSERT_EQ_INT(VOS_FS_OK, vos_screenshot_save(fb, 4, 2, path1, sizeof(path1)));
+    ASSERT_EQ_INT(VOS_FS_OK, vos_screenshot_save(fb, 4, 2, path2, sizeof(path2)));
+    /* Must auto-increment instead of overwriting */
+    ASSERT_TRUE(strcmp(path1, path2) != 0);
+
+    vos_fs_stat_t st;
+    ASSERT_EQ_INT(VOS_FS_OK, vos_fs_stat(path1, &st));
+    ASSERT_EQ_INT(54 + 4 * 2 * 3, (int)st.size);
+
+    uint8_t bmp[54 + 4 * 2 * 3];
+    vos_file_t *f = NULL;
+    size_t n = 0;
+    ASSERT_EQ_INT(VOS_FS_OK, vos_fs_open(path1, VOS_FS_READ, &f));
+    ASSERT_EQ_INT(VOS_FS_OK, vos_fs_read(f, bmp, sizeof(bmp), &n));
+    ASSERT_EQ_INT(VOS_FS_OK, vos_fs_close(f));
+    ASSERT_EQ_INT((int)sizeof(bmp), (int)n);
+
+    /* Verify 'BM' header, 24-bpp, and bottom-up BGR pixel ordering */
+    ASSERT_EQ_INT('B', bmp[0]);
+    ASSERT_EQ_INT('M', bmp[1]);
+    ASSERT_EQ_INT(24, bmp[28]);
+    /* Bottom-right (3,1) is in row 0 of bottom-up BMP at offset 54 + 3*3 = 63: BGR=(255,0,0) */
+    ASSERT_EQ_INT(255, bmp[63]);
+    ASSERT_EQ_INT(0,   bmp[64]);
+    ASSERT_EQ_INT(0,   bmp[65]);
+    /* Top-left (0,0) is in row 1 of bottom-up BMP at offset 54 + 12 = 66: BGR=(0,0,255) */
+    ASSERT_EQ_INT(0,   bmp[66]);
+    ASSERT_EQ_INT(0,   bmp[67]);
+    ASSERT_EQ_INT(255, bmp[68]);
+
+    cleanup_temp_root();
+}
+
 int main(void) {
     printf("Running V OS storage & config tests...\n");
     RUN_TEST(test_path_normalization_and_jail_escape);
@@ -294,6 +342,7 @@ int main(void) {
     RUN_TEST(test_file_write_read_seek_rename_remove_and_lfn);
     RUN_TEST(test_config_defaults_save_load_and_clamping);
     RUN_TEST(test_ntp_parser_calendar_and_fattime);
+    RUN_TEST(test_screenshot_bmp_export);
 
     printf("\nResult: %d/%d passed\n", s_tests_run - s_tests_failed, s_tests_run);
     return (s_tests_failed == 0) ? 0 : 1;

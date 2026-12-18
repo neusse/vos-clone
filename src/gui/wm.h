@@ -59,6 +59,8 @@ const vos_theme_t *wm_get_theme(void);
 void wm_mark_dirty(void);
 bool wm_needs_redraw(void);
 void wm_set_timer_badge(const char *text, bool alerting);
+void wm_show_toast(const char *text, bool is_error);
+bool wm_take_screenshot(char *out_path, size_t out_path_size);
 
 bool wm_handle_event(const vos_event_t *evt);
 void wm_render(void);

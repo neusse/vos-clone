@@ -26,6 +26,7 @@ if(VOS_TARGET_TESTS)
         src/core/vos_fs_common.c
         src/core/vos_config.c
         src/core/vos_time.c
+        src/core/vos_screenshot.c
         src/hal/sim_sdl2/hal_fs_sim.c
     )
     target_include_directories(vos_tests PRIVATE src)
@@ -84,6 +85,7 @@ elseif(VOS_TARGET_SIM)
         src/core/vos_config.c
         src/core/vos_sheet.c
         src/core/vos_time.c
+        src/core/vos_screenshot.c
         src/hal/sim_sdl2/hal_sim.c
         src/hal/sim_sdl2/hal_fs_sim.c
         src/hal/sim_sdl2/hal_bt_mouse_sim.c
@@ -149,6 +151,7 @@ else()
         src/core/vos_config.c
         src/core/vos_sheet.c
         src/core/vos_time.c
+        src/core/vos_screenshot.c
         src/hal/picocalc/picocalc_psram.c
         src/hal/picocalc/picocalc_display.c
         src/hal/picocalc/picocalc_keyboard.c
