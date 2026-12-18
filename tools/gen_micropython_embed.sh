@@ -17,7 +17,7 @@ cp "$REPO_ROOT/src/python/mpconfigport.h" "$WORK_DIR/mpconfigport.h"
 cat > "$WORK_DIR/micropython_embed.mk" <<EOF
 MICROPYTHON_TOP = $MPY_SRC
 PACKAGE_DIR = $REPO_ROOT/third_party/micropython_embed
-SRC_QSTR += \$(MICROPYTHON_TOP)/extmod/modjson.c \$(MICROPYTHON_TOP)/extmod/modrandom.c $REPO_ROOT/src/python/modvos.c
+SRC_QSTR += \$(MICROPYTHON_TOP)/extmod/modjson.c \$(MICROPYTHON_TOP)/extmod/modrandom.c \$(MICROPYTHON_TOP)/extmod/modre.c \$(MICROPYTHON_TOP)/extmod/modbinascii.c \$(MICROPYTHON_TOP)/extmod/modhashlib.c \$(MICROPYTHON_TOP)/extmod/modheapq.c $REPO_ROOT/src/python/modvos.c
 CFLAGS += -I$REPO_ROOT/src -DVOS_TESTS=1
 include \$(MICROPYTHON_TOP)/ports/embed/embed.mk
 EOF
@@ -25,7 +25,22 @@ EOF
 cd "$WORK_DIR"
 make -f micropython_embed.mk
 
-cp "$MPY_SRC/extmod/modjson.c" "$MPY_SRC/extmod/modrandom.c" "$REPO_ROOT/third_party/micropython_embed/extmod/"
+mkdir -p "$REPO_ROOT/third_party/micropython_embed/extmod"
+mkdir -p "$REPO_ROOT/third_party/micropython_embed/lib/re1.5"
+mkdir -p "$REPO_ROOT/third_party/micropython_embed/lib/crypto-algorithms"
+
+cp "$MPY_SRC/extmod/modjson.c" \
+   "$MPY_SRC/extmod/modrandom.c" \
+   "$MPY_SRC/extmod/modre.c" \
+   "$MPY_SRC/extmod/modbinascii.c" \
+   "$MPY_SRC/extmod/modhashlib.c" \
+   "$MPY_SRC/extmod/modheapq.c" \
+   "$REPO_ROOT/third_party/micropython_embed/extmod/"
+
+cp "$MPY_SRC/lib/re1.5/"*.[ch] "$REPO_ROOT/third_party/micropython_embed/lib/re1.5/"
+cp "$MPY_SRC/lib/crypto-algorithms/sha256.c" "$MPY_SRC/lib/crypto-algorithms/sha256.h" \
+   "$REPO_ROOT/third_party/micropython_embed/lib/crypto-algorithms/"
+
 cp "$REPO_ROOT/src/python/mpconfigport.h" "$REPO_ROOT/third_party/micropython_embed/mpconfigport.h"
 
 echo "Generated headers:"

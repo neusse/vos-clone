@@ -5,8 +5,11 @@
 #include "core/vos_net.h"
 #endif
 
+#include "py/builtin.h"
 #include "py/compile.h"
 #include "py/gc.h"
+#include "py/lexer.h"
+#include "py/mperrno.h"
 #include "py/mphal.h"
 #include "py/repl.h"
 #include "py/runtime.h"
@@ -74,6 +77,49 @@ static mp_obj_t vos_builtin_open(size_t n_args, const mp_obj_t *args, mp_map_t *
     mp_raise_msg(&mp_type_NotImplementedError, MP_ERROR_TEXT("use vos.read() / vos.write()"));
 }
 MP_DEFINE_CONST_FUN_OBJ_KW(mp_builtin_open_obj, 1, vos_builtin_open);
+
+/* External module import hooks backed by V OS Storage Root (SD / sim-sd) */
+mp_import_stat_t mp_import_stat(const char *path) {
+    if (!path || !path[0] || !vos_fs_is_mounted()) {
+        return MP_IMPORT_STAT_NO_EXIST;
+    }
+    vos_fs_stat_t st;
+    if (vos_fs_stat(path, &st) != VOS_FS_OK) {
+        return MP_IMPORT_STAT_NO_EXIST;
+    }
+    return st.is_dir ? MP_IMPORT_STAT_DIR : MP_IMPORT_STAT_FILE;
+}
+
+mp_lexer_t *mp_lexer_new_from_file(qstr filename) {
+    const char *path = qstr_str(filename);
+    if (!path || !path[0] || !vos_fs_is_mounted()) {
+        mp_raise_OSError(MP_ENOENT);
+    }
+    vos_fs_stat_t st;
+    if (vos_fs_stat(path, &st) != VOS_FS_OK || st.is_dir) {
+        mp_raise_OSError(MP_ENOENT);
+    }
+    if (st.size == 0) {
+        /* Empty __init__.py or empty module */
+        return mp_lexer_new_from_str_len(filename, "", 0, 0);
+    }
+    if (st.size > VOS_PY_MAX_SCRIPT_BYTES) {
+        mp_raise_ValueError(MP_ERROR_TEXT("module exceeds 32 KB limit"));
+    }
+    vos_file_t *f = NULL;
+    if (vos_fs_open(path, VOS_FS_READ, &f) != VOS_FS_OK) {
+        mp_raise_OSError(MP_ENOENT);
+    }
+    char *buf = m_new(char, st.size);
+    size_t n = 0;
+    vos_fs_err_t err = vos_fs_read(f, buf, st.size, &n);
+    vos_fs_close(f);
+    if (err != VOS_FS_OK) {
+        m_del(char, buf, st.size);
+        mp_raise_OSError(MP_EIO);
+    }
+    return mp_lexer_new_from_str_len(filename, buf, n, st.size);
+}
 
 void vos_py_invoke_clear(void) {
     if (s_clear_cb) s_clear_cb(s_clear_ctx);
@@ -175,6 +221,14 @@ bool vos_py_init(void *stack_marker) {
     mp_stack_set_top(s_stack_top);
     gc_init(s_py_heap, s_py_heap + s_py_heap_size);
     mp_init();
+
+    /* Configure sys.path so `import foo` searches /Python, /Python/lib, and / */
+    mp_obj_list_t *path_list = MP_OBJ_TO_PTR(mp_sys_path);
+    path_list->len = 0;
+    mp_obj_list_append(mp_sys_path, mp_obj_new_str("/Python", 7));
+    mp_obj_list_append(mp_sys_path, mp_obj_new_str("/Python/lib", 11));
+    mp_obj_list_append(mp_sys_path, mp_obj_new_str("/", 1));
+
     s_py_ready = true;
     return true;
 }

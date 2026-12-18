@@ -8,6 +8,10 @@ set(VOS_MPY_SOURCES
     ${VOS_MPY_PY_C}
     third_party/micropython_embed/extmod/modjson.c
     third_party/micropython_embed/extmod/modrandom.c
+    third_party/micropython_embed/extmod/modre.c
+    third_party/micropython_embed/extmod/modbinascii.c
+    third_party/micropython_embed/extmod/modhashlib.c
+    third_party/micropython_embed/extmod/modheapq.c
     third_party/micropython_embed/shared/runtime/gchelper_generic.c
 )
 set_source_files_properties(${VOS_MPY_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")

@@ -80,6 +80,33 @@ static void test_vos_module_fs_and_run_py_file(void) {
     ASSERT_TRUE(vos_py_run_file("/Python/demo.py"));
     ASSERT_TRUE(strstr(s_out, "FROM_SD 42") != NULL);
 
+    /* Test importing a single .py module from /Python/lib and a package with __init__.py */
+    clear_out();
+    ASSERT_TRUE(vos_py_exec_file_str(
+        "import vos\n"
+        "vos.write('/Python/lib/helper_mod.py', 'def triple(x):\\n    return x * 3\\n')\n"
+        "vos.mkdir('/Python/lib/mypkg')\n"
+        "vos.write('/Python/lib/mypkg/__init__.py', '')\n"
+        "vos.write('/Python/lib/mypkg/greet.py', 'MSG = \"HI_PKG\"\\n')\n"
+        "import helper_mod\n"
+        "from mypkg.greet import MSG\n"
+        "print(helper_mod.triple(14), MSG)\n",
+        "<import_test>"
+    ));
+    ASSERT_TRUE(strstr(s_out, "42 HI_PKG") != NULL);
+
+    /* Test newly enabled stdlib C modules: re, binascii, hashlib, heapq */
+    clear_out();
+    ASSERT_TRUE(vos_py_exec_file_str(
+        "import re, binascii, hashlib, heapq\n"
+        "m = re.search(r'(\\d+)', 'pico2350b')\n"
+        "h = binascii.hexlify(hashlib.sha256(b'vos').digest()).decode()[:8]\n"
+        "q = [5, 1, 3]; heapq.heapify(q)\n"
+        "print(m.group(1), binascii.b2a_base64(b'ok').decode().strip(), len(h), heapq.heappop(q))\n",
+        "<stdlib_test>"
+    ));
+    ASSERT_TRUE(strstr(s_out, "2350 b2s= 8 1") != NULL);
+
     vos_fs_unmount();
     char cmd[256];
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", root);
