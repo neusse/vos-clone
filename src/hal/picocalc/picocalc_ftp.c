@@ -51,12 +51,18 @@ static void close_pcb_safe(struct tcp_pcb **ppcb) {
     if (!pcb) return;
     *ppcb = NULL;
     tcp_arg(pcb, NULL);
-    tcp_accept(pcb, NULL);
-    tcp_recv(pcb, NULL);
-    tcp_sent(pcb, NULL);
-    tcp_err(pcb, NULL);
-    if (tcp_close(pcb) != ERR_OK) {
-        tcp_abort(pcb);
+    if (pcb->state == LISTEN) {
+        /* lwIP LISTEN PCBs are smaller tcp_pcb_listen structs and assert if
+         * tcp_recv / tcp_sent / tcp_err / tcp_abort are called on them! */
+        tcp_accept(pcb, NULL);
+        (void)tcp_close(pcb);
+    } else {
+        tcp_recv(pcb, NULL);
+        tcp_sent(pcb, NULL);
+        tcp_err(pcb, NULL);
+        if (tcp_close(pcb) != ERR_OK) {
+            tcp_abort(pcb);
+        }
     }
 }
 
@@ -361,9 +367,15 @@ void vos_ftp_poll(void) {
     s_ftp.data_eof_ev = false;
     cyw43_arch_lwip_end();
 
-    if (dconn) vos_ftp_session_on_data_connected(s_ftp.session);
+    if (dconn) {
+        vos_log("FTP", "PASV data connected");
+        vos_ftp_session_on_data_connected(s_ftp.session);
+    }
     if (dlen > 0) vos_ftp_session_on_data_rx(s_ftp.session, s_ftp_dbuf, dlen);
-    if (deof) vos_ftp_session_on_data_eof(s_ftp.session);
+    if (deof) {
+        vos_log("FTP", "PASV data EOF");
+        vos_ftp_session_on_data_eof(s_ftp.session);
+    }
 
     /* Drain incoming control commands */
     size_t clen = 0;

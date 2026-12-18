@@ -1,4 +1,5 @@
 #include "picocalc_pins.h"
+#include "core/vos_log.h"
 #include "pico/stdlib.h"
 #include "hardware/i2c.h"
 #include "hardware/gpio.h"
@@ -49,9 +50,18 @@ void picocalc_keyboard_init(void) {
 void picocalc_set_backlight(uint8_t level) {
     s_lcd_backlight = level;
     uint8_t buf[2] = { (uint8_t)(REG_ID_BKL | REG_WRITE), level };
-    if (!sb_write(buf, 2)) return;
+    bool wok = sb_write(buf, 2);
     /* Southbridge expects a 2-byte readback after register writes */
-    (void)sb_read(buf, 2);
+    bool rok = wok ? sb_read(buf, 2) : false;
+    vos_log("BL", "set=%u wr=%d rd=%d echo=%u", (unsigned)level, wok ? 1 : 0, rok ? 1 : 0, (unsigned)buf[1]);
+}
+
+bool picocalc_sync_backlight(void) {
+    uint8_t buf[2] = { REG_ID_BKL, 0 };
+    if (!sb_write(buf, 1)) return false;
+    if (!sb_read(buf, 2))  return false;
+    s_lcd_backlight = buf[1];
+    return true;
 }
 
 uint8_t picocalc_get_backlight(void) {

@@ -19,6 +19,7 @@ void picocalc_display_present(const vos_color_t *fb);
 void picocalc_keyboard_init(void);
 void picocalc_set_backlight(uint8_t level);
 uint8_t picocalc_get_backlight(void);
+bool picocalc_sync_backlight(void);
 bool picocalc_keyboard_poll_raw(uint8_t *state, uint8_t *keycode);
 bool picocalc_read_battery(int *percent, bool *charging);
 
@@ -127,6 +128,7 @@ bool hal_poll_event(vos_event_t *evt) {
     if (now - s_last_bat_ms >= 5000u) {
         s_last_bat_ms = now;
         picocalc_read_battery(&s_bat_pct, &s_bat_chg);
+        picocalc_sync_backlight();
     }
 
     if (s_has_pending_evt) {
