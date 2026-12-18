@@ -1,6 +1,7 @@
 #include "apps/apps.h"
 #include "core/vos_fs.h"
 #include "core/vos_ftp.h"
+#include "core/vos_log.h"
 #include "core/vos_net.h"
 #include "gui/gfx.h"
 #include "gui/modal.h"
@@ -229,7 +230,7 @@ static void term_exec_shell(const char *line) {
     if (strcmp(cmd, "help") == 0) {
         term_puts("Commands: python run ls cd pwd cat\n");
         term_puts("  edit mkdir rm demo date wifi ntp\n");
-        term_puts("  shot ftp free open clear\n");
+        term_puts("  shot ftp log free open clear\n");
     } else if (strcmp(cmd, "python") == 0 || strcmp(cmd, "py") == 0) {
         if (arg[0]) {
             char p[VOS_FS_MAX_PATH];
@@ -368,6 +369,10 @@ static void term_exec_shell(const char *line) {
         }
         term_puts(vos_ftp_status_text());
         term_puts("\n");
+    } else if (strcmp(cmd, "log") == 0) {
+        if (strcmp(arg, "on") == 0) vos_log_set_enabled(true);
+        else if (strcmp(arg, "off") == 0) vos_log_set_enabled(false);
+        term_puts(vos_log_is_enabled() ? "USB debug log: ON\n" : "USB debug log: OFF\n");
     } else if (strcmp(cmd, "free") == 0) {
         vos_hw_info_t hw;
         hal_get_hw_info(&hw);

@@ -1,6 +1,7 @@
 #include "apps/apps.h"
 #include "core/vos_bt_mouse.h"
 #include "core/vos_config.h"
+#include "core/vos_log.h"
 #include "core/vos_net.h"
 #include "gui/gfx.h"
 
@@ -39,6 +40,7 @@ static void persist_current_settings(void) {
     snprintf(cfg.wifi_pass, sizeof(cfg.wifi_pass), "%s", s_wifi_pass);
     cfg.tz_offset_hours = vos_net_get_tz_offset();
     cfg.clock_24h       = vos_net_get_clock_24h();
+    cfg.usb_log         = vos_log_is_enabled();
     snprintf(cfg.ntp_server, sizeof(cfg.ntp_server), "%s", vos_net_get_ntp_server());
 
     if (vos_config_save(&cfg) == VOS_FS_OK) {
@@ -93,9 +95,13 @@ static void draw_general_tab(int16_t cx, int16_t cy, int16_t cw, const vos_theme
     bool cm = false;
     hal_get_pointer(NULL, NULL, &cm);
     gfx_button((int16_t)(x + 110), y, 102, 19, cm ? "Mode: CUR" : "Mode: KEY", th, cm, false);
+    y = (int16_t)(y + 23);
+
+    bool ulog = vos_log_is_enabled();
+    gfx_button(x, y, 212, 19, ulog ? "USB Debug Log: ON" : "USB Debug Log: OFF", th, ulog, ulog);
 
     if (s_save_status[0]) {
-        gfx_text(x, (int16_t)(y + 24), s_save_status, th->text_dim);
+        gfx_text(x, (int16_t)(y + 23), s_save_status, th->text_dim);
     }
 }
 
@@ -419,6 +425,15 @@ static void settings_event(vos_window_t *win, const vos_event_t *evt, int16_t cx
             hal_set_cursor_mode(!cm);
             persist_current_settings();
             hal_beep(784, 18);
+            return;
+        }
+        vos_rect_t r_log = { x, (int16_t)(ty + 23), 212, 19 };
+        if (vos_rect_contains(r_log, evt->x, evt->y)) {
+            bool next = !vos_log_is_enabled();
+            vos_log_set_enabled(next);
+            persist_current_settings();
+            vos_log("LOG", "USB debug log %s", next ? "ENABLED" : "DISABLED");
+            hal_beep(next ? 1046 : 520, 18);
         }
     } else if (s_tab == 1) {
         int16_t x = (int16_t)(cx + 6);

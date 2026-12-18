@@ -18,6 +18,7 @@ typedef struct {
     char wifi_pass[64];
     int8_t tz_offset_hours; /* -12..+14 */
     bool clock_24h;
+    bool usb_log;
     char ntp_server[64];
 } vos_config_t;
 

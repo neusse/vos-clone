@@ -25,6 +25,7 @@ if(VOS_TARGET_TESTS)
         tests/test_storage.c
         src/core/vos_fs_common.c
         src/core/vos_config.c
+        src/core/vos_log.c
         src/core/vos_time.c
         src/core/vos_screenshot.c
         src/core/vos_ftp.c
@@ -84,6 +85,7 @@ elseif(VOS_TARGET_SIM)
         src/main.c
         src/core/vos_fs_common.c
         src/core/vos_config.c
+        src/core/vos_log.c
         src/core/vos_sheet.c
         src/core/vos_time.c
         src/core/vos_screenshot.c
@@ -153,6 +155,7 @@ else()
         src/main.c
         src/core/vos_fs_common.c
         src/core/vos_config.c
+        src/core/vos_log.c
         src/core/vos_sheet.c
         src/core/vos_time.c
         src/core/vos_screenshot.c

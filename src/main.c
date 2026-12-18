@@ -1,6 +1,7 @@
 #include "hal/hal.h"
 #include "core/vos_fs.h"
 #include "core/vos_config.h"
+#include "core/vos_log.h"
 #include "core/vos_net.h"
 #include "core/vos_ftp.h"
 #include "gui/wm.h"
@@ -18,12 +19,17 @@ int main(void) {
 
     /* Initialize Storage Root (MicroSD on PicoCalc, ./sim-sd on Simulator) */
     vos_fs_init(NULL);
-    if (vos_fs_mount() == VOS_FS_OK) {
+    bool sd_ok = (vos_fs_mount() == VOS_FS_OK);
+    if (sd_ok) {
         (void)vos_fs_ensure_layout();
     }
 
     vos_config_t cfg;
-    (void)vos_config_load(&cfg);
+    vos_fs_err_t cfg_err = vos_config_load(&cfg);
+    vos_log_set_enabled(cfg.usb_log);
+    vos_log("BOOT", "SD=%s cfg=%d ssid='%s' tz=%d log=%d",
+            sd_ok ? "OK" : "NONE", (int)cfg_err, cfg.wifi_ssid,
+            (int)cfg.tz_offset_hours, cfg.usb_log ? 1 : 0);
 
     /* Apply persisted NTP/clock settings and auto-connect saved Wi-Fi in background */
     vos_net_set_tz_offset(cfg.tz_offset_hours);

@@ -1,5 +1,6 @@
 #include "core/vos_net.h"
 #include "core/vos_bt_mouse.h"
+#include "core/vos_log.h"
 #include "hal/hal.h"
 
 #include "pico/stdlib.h"
@@ -121,7 +122,7 @@ static void ntp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p,
             } else {
                 snprintf(s_ntp_status, sizeof(s_ntp_status), "Synced OK");
             }
-            printf("V OS NTP synced: UTC=%lld -> AON RTC set\n", (long long)utc);
+            vos_log("NTP", "Synced UTC=%lld -> %s", (long long)utc, s_ntp_status);
         }
     }
     pbuf_free(p);
@@ -131,11 +132,13 @@ static void ntp_dns_cb(const char *hostname, const ip_addr_t *ipaddr, void *arg)
     (void)hostname; (void)arg;
     if (ipaddr) {
         s_ntp_addr = *ipaddr;
+        vos_log("NTP", "DNS %s -> %s", hostname ? hostname : "", ip4addr_ntoa(ip_2_ip4(ipaddr)));
         ntp_send_request_locked(&s_ntp_addr);
     } else {
         /* Fallback directly to Cloudflare public NTP IPv4 (162.159.200.1) if DNS fails */
         IP4_ADDR(ip_2_ip4(&s_ntp_addr), 162, 159, 200, 1);
         snprintf(s_ntp_status, sizeof(s_ntp_status), "NTP fallback IP");
+        vos_log("NTP", "DNS failed, using 162.159.200.1");
         ntp_send_request_locked(&s_ntp_addr);
     }
 }
@@ -201,10 +204,12 @@ bool vos_net_connect(const char *ssid, const char *pass) {
     }
 
     uint32_t auth = (pass && pass[0]) ? CYW43_AUTH_WPA2_MIXED_PSK : CYW43_AUTH_OPEN;
+    vos_log("WIFI", "Joining '%s' (auth=%s)", ssid, (pass && pass[0]) ? "WPA2" : "OPEN");
     int rc = cyw43_arch_wifi_connect_async(ssid, (pass && pass[0]) ? pass : NULL, auth);
     if (rc != 0) {
         s_wifi_state = VOS_WIFI_ERROR;
         snprintf(s_wifi_status, sizeof(s_wifi_status), "Join err (%d)", rc);
+        vos_log("WIFI", "connect_async err=%d", rc);
         return false;
     }
 
@@ -313,7 +318,7 @@ void vos_net_poll(void) {
             }
             cyw43_arch_lwip_end();
             snprintf(s_wifi_status, sizeof(s_wifi_status), "IP %s", s_ip_str);
-            printf("V OS Wi-Fi connected: %s\n", s_ip_str);
+            vos_log("WIFI", "Connected IP=%s", s_ip_str);
 
             /* Schedule automatic NTP sync 700 ms after DHCP IP so ARP/DNS is ready */
             if (s_auto_ntp_pending) {
@@ -322,13 +327,16 @@ void vos_net_poll(void) {
         } else if (now - s_connect_start_ms > 2000u && st == CYW43_LINK_BADAUTH) {
             s_wifi_state = VOS_WIFI_ERROR;
             snprintf(s_wifi_status, sizeof(s_wifi_status), "Bad password");
+            vos_log("WIFI", "BADAUTH");
         } else if (now - s_connect_start_ms > 2000u && st == CYW43_LINK_NONET) {
             s_wifi_state = VOS_WIFI_ERROR;
             snprintf(s_wifi_status, sizeof(s_wifi_status), "SSID not found");
+            vos_log("WIFI", "NONET");
         } else if ((now - s_connect_start_ms > 2500u && st == CYW43_LINK_FAIL) ||
                    (now - s_connect_start_ms > WIFI_TIMEOUT_MS)) {
             s_wifi_state = VOS_WIFI_ERROR;
             snprintf(s_wifi_status, sizeof(s_wifi_status), "Connect failed");
+            vos_log("WIFI", "FAIL/timeout (link_st=%d)", st);
         }
     } else if (s_wifi_state == VOS_WIFI_CONNECTED) {
         int st = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
@@ -348,10 +356,12 @@ void vos_net_poll(void) {
     if (s_ntp_state == VOS_NTP_SYNCING && (now - s_ntp_start_ms > NTP_TIMEOUT_MS)) {
         if (s_ntp_retries_left > 0) {
             s_ntp_retries_left--;
+            vos_log("NTP", "Timeout, retrying (left=%d)", s_ntp_retries_left);
             start_ntp_internal(s_ntp_manual);
         } else {
             s_ntp_state = VOS_NTP_ERROR;
             snprintf(s_ntp_status, sizeof(s_ntp_status), "NTP timeout");
+            vos_log("NTP", "Timed out");
         }
     }
 }

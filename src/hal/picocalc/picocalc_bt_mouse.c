@@ -1,4 +1,5 @@
 #include "core/vos_bt_mouse.h"
+#include "core/vos_log.h"
 #include "core/vos_net.h"
 #include "picocalc_pins.h"
 
@@ -148,11 +149,11 @@ static void parse_hid_mouse_report(const uint8_t *desc_data, uint16_t desc_len,
         }
     }
 
-    if (s_report_log_count < 8u) {
+    if (s_report_log_count < 5u) {
         s_report_log_count++;
-        printf("BT mouse rep#%u (ble=%d desc=%u len=%u parsed=%d): r0=0x%02X dx=%ld dy=%ld w=%ld btn=0x%X\n",
-               (unsigned)s_report_log_count, from_ble ? 1 : 0, (unsigned)desc_len, (unsigned)report_len,
-               parsed_any ? 1 : 0, report[0], (long)dx, (long)dy, (long)wheel, (unsigned)buttons);
+        vos_log("BT", "rep#%u ble=%d desc=%u len=%u p=%d dx=%ld dy=%ld w=%ld b=%u",
+                (unsigned)s_report_log_count, from_ble ? 1 : 0, (unsigned)desc_len, (unsigned)report_len,
+                parsed_any ? 1 : 0, (long)dx, (long)dy, (long)wheel, (unsigned)buttons);
     }
 
     uint32_t irq = save_and_disable_interrupts();
@@ -300,12 +301,13 @@ static void handle_hids_event(uint8_t packet_type, uint16_t channel, uint8_t *pa
                 s_report_log_count = 0;
                 save_bonded_mouse(&s_target);
                 snprintf(s_status_txt, sizeof(s_status_txt), "BLE: %.24s", s_target.name);
-                printf("BT BLE HIDS connected: %s (desc0=%u bytes)\n",
-                       s_target.name,
-                       (unsigned)hids_client_descriptor_storage_get_descriptor_len(s_hids_cid, 0));
+                vos_log("BT", "BLE HIDS connected '%s' desc=%uB",
+                        s_target.name,
+                        (unsigned)hids_client_descriptor_storage_get_descriptor_len(s_hids_cid, 0));
             } else {
                 s_state = VOS_BT_IDLE;
                 snprintf(s_status_txt, sizeof(s_status_txt), "HIDS err 0x%02X", st);
+                vos_log("BT", "HIDS err 0x%02X", st);
                 if (s_le_handle != HCI_CON_HANDLE_INVALID) {
                     gap_disconnect(s_le_handle);
                 }
@@ -411,8 +413,10 @@ static void handle_sm_event(uint8_t packet_type, uint16_t channel, uint8_t *pack
                 snprintf(s_status_txt, sizeof(s_status_txt), "Pair failed");
             }
             break;
-        case SM_EVENT_REENCRYPTION_COMPLETE:
-            if (sm_event_reencryption_complete_get_status(packet) == ERROR_CODE_SUCCESS) {
+        case SM_EVENT_REENCRYPTION_COMPLETE: {
+            uint8_t st = sm_event_reencryption_complete_get_status(packet);
+            vos_log("BT", "SM re-enc status=0x%02X", st);
+            if (st == ERROR_CODE_SUCCESS) {
                 start_hids = true;
             } else {
                 btstack_run_loop_remove_timer(&s_conn_timer);
@@ -423,6 +427,7 @@ static void handle_sm_event(uint8_t packet_type, uint16_t channel, uint8_t *pack
                 }
             }
             break;
+        }
         default:
             break;
     }
@@ -443,6 +448,8 @@ static void handle_hci_event(uint8_t packet_type, uint16_t channel, uint8_t *pac
                 s_bt_ready = true;
                 s_state = VOS_BT_IDLE;
                 load_bonded_mouse();
+                vos_log("BT", "HCI ready (bonded=%d name='%s')", s_has_bonded ? 1 : 0,
+                        s_has_bonded ? s_bonded.name : "");
                 if (s_has_bonded) {
                     s_auto_reconnect = true;
                     s_target = s_bonded;
@@ -513,6 +520,8 @@ static void handle_hci_event(uint8_t packet_type, uint16_t channel, uint8_t *pac
 
         case HCI_EVENT_DISCONNECTION_COMPLETE:
             if (hci_event_disconnection_complete_get_connection_handle(packet) == s_le_handle) {
+                uint8_t reason = hci_event_disconnection_complete_get_reason(packet);
+                vos_log("BT", "LE disconnected reason=0x%02X", reason);
                 s_le_handle = HCI_CON_HANDLE_INVALID;
                 s_hids_cid = 0;
                 s_state = VOS_BT_IDLE;

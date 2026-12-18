@@ -2,6 +2,7 @@
 #include "gui/gfx.h"
 #include "gui/modal.h"
 #include "core/vos_bt_mouse.h"
+#include "core/vos_log.h"
 #include "core/vos_net.h"
 #include "core/vos_screenshot.h"
 
@@ -144,9 +145,11 @@ bool wm_take_screenshot(char *out_path, size_t out_path_size) {
         char msg[40];
         snprintf(msg, sizeof(msg), "Saved %.28s", base);
         wm_show_toast(msg, false);
+        vos_log("SHOT", "Saved %s", saved);
         hal_beep(1480, 25);
         return true;
     }
+    vos_log("SHOT", "Failed err=%d", (int)err);
     if (err == VOS_FS_ERR_NO_MEDIA) {
         wm_show_toast("Screenshot: No SD Card!", true);
     } else {

@@ -20,6 +20,7 @@ void vos_config_defaults(vos_config_t *cfg) {
     cfg->wifi_pass[0]    = '\0';
     cfg->tz_offset_hours = 0;
     cfg->clock_24h       = true;
+    cfg->usb_log         = true;
     snprintf(cfg->ntp_server, sizeof(cfg->ntp_server), "pool.ntp.org");
 }
 
@@ -60,6 +61,8 @@ static void apply_kv(vos_config_t *cfg, const char *key, const char *val) {
         cfg->tz_offset_hours = (int8_t)v;
     } else if (strcmp(key, "clock_24h") == 0) {
         cfg->clock_24h = (atoi(val) != 0);
+    } else if (strcmp(key, "usb_log") == 0) {
+        cfg->usb_log = (atoi(val) != 0);
     } else if (strcmp(key, "ntp_server") == 0) {
         if (val[0]) snprintf(cfg->ntp_server, sizeof(cfg->ntp_server), "%s", val);
     }
@@ -133,6 +136,7 @@ vos_fs_err_t vos_config_save(const vos_config_t *cfg) {
         "wifi_pass=%s\n"
         "tz_offset=%d\n"
         "clock_24h=%d\n"
+        "usb_log=%d\n"
         "ntp_server=%s\n",
         cfg->theme_index,
         (unsigned)cfg->backlight,
@@ -143,6 +147,7 @@ vos_fs_err_t vos_config_save(const vos_config_t *cfg) {
         cfg->wifi_pass,
         (int)cfg->tz_offset_hours,
         cfg->clock_24h ? 1 : 0,
+        cfg->usb_log ? 1 : 0,
         cfg->ntp_server[0] ? cfg->ntp_server : "pool.ntp.org"
     );
     if (len < 0 || (size_t)len >= sizeof(out)) {

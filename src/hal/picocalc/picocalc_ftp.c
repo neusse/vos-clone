@@ -1,4 +1,5 @@
 #include "core/vos_ftp.h"
+#include "core/vos_log.h"
 #include "core/vos_net.h"
 
 #include "pico/cyw43_arch.h"
@@ -295,8 +296,7 @@ bool vos_ftp_start(void) {
 
     s_ftp.running = true;
     update_status_str();
-    printf("V OS FTP started on port %u (user=%s pass=%s)\n",
-           (unsigned)FTP_CTRL_PORT, VOS_FTP_DEFAULT_USER, VOS_FTP_DEFAULT_PASS);
+    vos_log("FTP", "Listening on port %u", (unsigned)FTP_CTRL_PORT);
     return true;
 }
 

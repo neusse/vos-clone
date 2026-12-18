@@ -1,5 +1,6 @@
 #include "core/vos_ftp.h"
 #include "core/vos_fs.h"
+#include "core/vos_log.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -170,6 +171,12 @@ static void handle_command(vos_ftp_session_t *s, char *line) {
     verb[vlen] = '\0';
     while (*p == ' ' || *p == '\t') p++;
     const char *arg = p;
+
+    if (strcmp(verb, "PASS") == 0) {
+        vos_log("FTP", "CMD PASS ***");
+    } else {
+        vos_log("FTP", "CMD %s %.40s", verb, arg);
+    }
 
     /* Commands allowed before authentication */
     if (strcmp(verb, "USER") == 0) {
