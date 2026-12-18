@@ -52,6 +52,7 @@ static char     s_toast_text[40];
 static bool     s_toast_err = false;
 static uint32_t s_toast_until_ms = 0;
 static bool     s_toast_visible = false;
+static uint32_t s_last_shot_ms = 0;
 
 static const char *CAT_NAMES[VOS_CAT_COUNT] = {
     "Utilities",
@@ -404,9 +405,14 @@ bool wm_handle_event(const vos_event_t *evt) {
     if (evt->type == VOS_EVT_QUIT) return false;
     s_dirty = true;
 
-    /* Global F10 screenshot capture (works everywhere, even over menus/modals) */
-    if (evt->type == VOS_EVT_KEY_DOWN && evt->key == VOS_KEY_F10) {
-        (void)wm_take_screenshot(NULL, 0);
+    /* Global screenshot capture (F10 = 0x90 / 0x8A, Shift+F5, or F5) with 800ms debounce */
+    if (evt->type == VOS_EVT_KEY_DOWN &&
+        (evt->key == VOS_KEY_F10 || evt->key == 0x8Au || evt->key == VOS_KEY_F5)) {
+        uint32_t now = hal_millis();
+        if (now - s_last_shot_ms >= 800u) {
+            s_last_shot_ms = now;
+            (void)wm_take_screenshot(NULL, 0);
+        }
         return true;
     }
 
@@ -708,7 +714,7 @@ bool wm_handle_event(const vos_event_t *evt) {
 
         /* 3. Desktop right-click context menu */
         if (s_ctx_menu_open) {
-            vos_rect_t cr = { s_ctx_x, s_ctx_y, 118, 58 };
+            vos_rect_t cr = { s_ctx_x, s_ctx_y, 118, 76 };
             if (vos_rect_contains(cr, px, py)) {
                 int item = (py - (cr.y + 3)) / 18;
                 s_ctx_menu_open = false;
@@ -718,6 +724,9 @@ bool wm_handle_event(const vos_event_t *evt) {
                 } else if (item == 1) {
                     wm_open_app("notepad");
                 } else if (item == 2) {
+                    wm_render();
+                    (void)wm_take_screenshot(NULL, 0);
+                } else if (item == 3) {
                     wm_open_app("sysinfo");
                 }
                 return true;
@@ -774,8 +783,8 @@ bool wm_handle_event(const vos_event_t *evt) {
             s_ctx_x = px;
             s_ctx_y = py;
             if (s_ctx_x + 120 > VOS_SCREEN_W) s_ctx_x = VOS_SCREEN_W - 120;
-            if (s_ctx_y + 60 > VOS_SCREEN_H - VOS_TASKBAR_H) {
-                s_ctx_y = VOS_SCREEN_H - VOS_TASKBAR_H - 60;
+            if (s_ctx_y + 78 > VOS_SCREEN_H - VOS_TASKBAR_H) {
+                s_ctx_y = VOS_SCREEN_H - VOS_TASKBAR_H - 78;
             }
             return true;
         }
@@ -1010,9 +1019,9 @@ static void draw_menus(void) {
     }
 
     if (s_ctx_menu_open) {
-        static const char *ITEMS[3] = { "Next Theme", "New Text Pad", "System Info" };
-        gfx_panel_raised(s_ctx_x, s_ctx_y, 118, 58, &s_theme, s_theme.panel_bg);
-        for (int i = 0; i < 3; i++) {
+        static const char *ITEMS[4] = { "Next Theme", "New Text Pad", "Screenshot", "System Info" };
+        gfx_panel_raised(s_ctx_x, s_ctx_y, 118, 76, &s_theme, s_theme.panel_bg);
+        for (int i = 0; i < 4; i++) {
             gfx_text((int16_t)(s_ctx_x + 8), (int16_t)(s_ctx_y + 7 + i * 18), ITEMS[i], s_theme.text);
         }
     }

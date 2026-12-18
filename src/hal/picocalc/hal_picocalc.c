@@ -1,5 +1,6 @@
 #include "hal/hal.h"
 #include "core/vos_bt_mouse.h"
+#include "core/vos_log.h"
 #include "core/vos_net.h"
 #include "picocalc_pins.h"
 #include "pico/stdlib.h"
@@ -248,6 +249,9 @@ bool hal_poll_event(vos_event_t *evt) {
     }
 
     uint16_t key = map_picocalc_key(code);
+    if (state == 1 && code >= 0x80u && code <= 0x9Fu) {
+        vos_log("KEY", "fn=0x%02X mods=0x%X", (unsigned)code, (unsigned)s_mods);
+    }
 
     /* F1 toggles virtual mouse cursor mode for mouse-like navigation without BT mouse */
     if (key == VOS_KEY_F1 && state == 1) {
