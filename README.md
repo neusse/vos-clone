@@ -16,12 +16,11 @@ A C work-alike of [Volos Projects' V OS](https://volosprojects.net/#welcome) for
 </p>
 
 <p>
-  <a href="#targets">Targets</a> •
-  <a href="#built-in-apps--features">Built-in Apps</a> •
-  <a href="#building-from-wsl2">Building</a> •
-  <a href="#controls">Controls</a> •
-  <a href="./GLOSSARY.md">Glossary</a> •
-  <a href="./docs/adr/0001-dual-core-audio-and-wireless-coex.md">ADRs</a>
+  <a href="./docs/README.md"><strong>User Documentation</strong></a> •
+  <a href="./docs/quickstart/picocalc.md">PicoCalc Quick Start</a> •
+  <a href="./docs/quickstart/simulator.md">Simulator Quick Start</a> •
+  <a href="https://github.com/neusse/vos-clone/releases/latest">Releases (UF2)</a> •
+  <a href="./GLOSSARY.md">Glossary</a>
 </p>
 
 </div>
@@ -84,8 +83,12 @@ A C work-alike of [Volos Projects' V OS](https://volosprojects.net/#welcome) for
 | `Alt + Esc` | Close focused window |
 | Mouse (BLE/Classic BT or Simulator) | Drag titlebars, click icons/buttons, scroll wheel, right-click desktop |
 
-## Architecture & Docs
+## Documentation
 
-- [GLOSSARY.md](./GLOSSARY.md) — Canonical domain terms (Southbridge, Cursor/Key Mode, Storage Root, VScript)
-- [ADR-0001: Dual-Core Audio & Wireless Coexistence](./docs/adr/0001-dual-core-audio-and-wireless-coex.md)
-- [ADR-0002: PicoCalc Hardware Invariants](./docs/adr/0002-picocalc-hardware-invariants.md)
+Full user documentation lives in [`docs/`](./docs/README.md):
+
+- **Quick Starts:** [PicoCalc Hardware](./docs/quickstart/picocalc.md) | [Desktop Simulator](./docs/quickstart/simulator.md)
+- **Learn:** [Learn V OS](./docs/learn/index.md) (Desktop, Windows, Taskbar, Cursor/Key Mode, Storage Root, Wireless, Programming)
+- **Guides:** [Wi-Fi, NTP & FTP](./docs/guides/wifi-ntp-and-ftp.md) | [Bluetooth Mouse](./docs/guides/bluetooth-mouse.md) | [Screenshots & USB Logs](./docs/guides/screenshots-and-usb-logs.md) | [MicroPython & SD Libraries](./docs/guides/micropython-and-libraries.md) | [Native C & GUI Apps](./docs/guides/native-c-gui-apps.md)
+- **Reference:** [Apps & Shortcuts](./docs/reference/apps-and-shortcuts.md) | [Terminal, Storage & `config.ini`](./docs/reference/terminal-and-config.md) | [MicroPython `vos` Module](./docs/reference/python-vos-module.md) | [Native C & UI API](./docs/reference/c-api-and-ui.md) | [VScript & Spreadsheet](./docs/reference/vscript-and-spreadsheet.md)
+- **Architecture:** [GLOSSARY.md](./GLOSSARY.md) | [ADR-0001: Dual-Core Audio & Wireless Coexistence](./docs/adr/0001-dual-core-audio-and-wireless-coex.md) | [ADR-0002: PicoCalc Hardware Invariants](./docs/adr/0002-picocalc-hardware-invariants.md)

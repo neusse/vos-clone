@@ -33,13 +33,13 @@ The persistent bar along the bottom edge showing the Apps button, open **Window*
 _Avoid_: status bar, dock, bottom bar
 
 **App**:
-A built-in C program or user-authored **VScript** program registered with the **Desktop** and rendered inside a **Window**.
+A built-in C program, user-authored **VScript** program, or native C program rendered inside a **Window** on the **Desktop**.
 _Avoid_: applet, widget, module
 
 ### Storage & Scripting
 
 **Storage Root**:
-The top-level `/` directory namespace backed by the PicoCalc MicroSD card (or the simulator's local root folder), containing `/Apps`, `/Notes`, `/Sheets`, `/Draw`, `/Images`, `/Music`, and `/System`.
+The top-level `/` directory namespace backed by the PicoCalc MicroSD card (or the simulator's local root folder), containing `/Apps`, `/C`, `/Python`, `/Python/lib`, `/Notes`, `/Sheets`, `/Draw`, `/Images`, `/Music`, and `/System`.
 _Avoid_: SD root, data dir, filesystem root
 
 **VScript**:
