@@ -26,5 +26,6 @@ void app_notepad_open_file(const char *path);
 void app_vscript_open_file(const char *path, bool auto_run);
 void app_sheet_open_file(const char *path);
 void app_terminal_run_py(const char *path);
+void app_terminal_run_c(const char *path);
 
 #endif /* VOS_APPS_H */

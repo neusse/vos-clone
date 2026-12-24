@@ -12,7 +12,7 @@ A C work-alike of [Volos Projects' V OS](https://volosprojects.net/#welcome) for
   <img src="https://img.shields.io/badge/Target-ClockworkPi%20PicoCalc-1D4ED8?style=flat-square" alt="ClockworkPi PicoCalc">
   <img src="https://img.shields.io/badge/MicroPython-v1.24.1-3776AB?style=flat-square" alt="MicroPython 1.24.1">
   <img src="https://img.shields.io/badge/Simulator-SDL2%20640%C3%97640-7C3AED?style=flat-square" alt="SDL2 Simulator">
-  <img src="https://img.shields.io/badge/Host%20Tests-24%2F24%20Passing-15803D?style=flat-square" alt="24/24 Host Tests Passing">
+  <img src="https://img.shields.io/badge/Host%20Tests-27%2F27%20Passing-15803D?style=flat-square" alt="27/27 Host Tests Passing">
 </p>
 
 <p>
@@ -41,8 +41,8 @@ A C work-alike of [Volos Projects' V OS](https://volosprojects.net/#welcome) for
 2. **SDL2 Desktop Simulator (`vos_sim`)**
    - Runs the exact same GUI, window manager, MicroPython VM, VScript engine, and apps in a 640×640 (2× scaled) window via WSLg.
 
-3. **Host Unit Test Suite (`vos_tests`, `vos_vscript_tests`, `vos_sheet_tests`, `vos_python_tests`)**
-   - 24 pure-C host tests covering storage/path-jail, config persistence, NTP/FatFs time math, 24-bit BMP screenshots, FTP protocol state machine, VScript VM, Spreadsheet formulas, and embedded MicroPython.
+3. **Host Unit Test Suite (`vos_tests`, `vos_vscript_tests`, `vos_sheet_tests`, `vos_python_tests`, `vos_cc_tests`)**
+   - 27 pure-C host tests covering storage/path-jail, config persistence, NTP/FatFs time math, 24-bit BMP screenshots, FTP protocol state machine, VScript VM, Spreadsheet formulas, embedded MicroPython, and on-device C compiler + UI hooks.
 
 ## Built-in Apps & Features
 
@@ -50,14 +50,14 @@ A C work-alike of [Volos Projects' V OS](https://volosprojects.net/#welcome) for
 | :--- | :--- |
 | **Desktop & WM** | Movable/maximizable windows, categorized `[V OS]` menu, shared `Open`/`Save As`/`Confirm` modals, 4 themes, `F5`/`F10` 24-bit BMP screenshots (`/Images/`), live Taskbar (`WF`, `BT`, `CUR`/`KEY`, clock, battery) |
 | **Utilities** | **Files** (SD explorer), **Text Pad**, **Spreadsheet** (`.sh` formulas `SUM`/`AVG`/`MIN`/`MAX`/`COUNT`), **Calculator**, **Timer & Stopwatch**, **FTP Server** (passive Wi-Fi FTP on port 21 with dedicated radio mode) |
-| **Programming** | **Terminal** (embedded **MicroPython 1.24.1** REPL with 1 MB PSRAM heap, `import vos`, SD `/Python/lib/` imports + shell commands) & **VScript** (Volos `.vs` compatible bytecode VM & editor) |
+| **Programming** | **Terminal** (embedded **MicroPython 1.24.1** REPL with 1 MB PSRAM heap + **on-device native ARM C compiler** `cc` with V OS UI hooks + shell commands) & **VScript** (Volos `.vs` compatible bytecode VM & editor) |
 | **Games** | **Minesweeper**, **Breakout**, **Comets**, **Pinball** |
 | **System** | **System Info** (CPU/PSRAM/SD/Wi-Fi/RTC/battery/backlight), **Settings** (General, Themes, Wi-Fi/NTP, Bluetooth Mouse pairing, toggleable USB serial debug log) |
 
 ## Building (from WSL2)
 
 ```bash
-# Host Unit Tests (24/24)
+# Host Unit Tests (27/27)
 ./build_tests.sh
 
 # Desktop Simulator (WSLg / Linux X11)

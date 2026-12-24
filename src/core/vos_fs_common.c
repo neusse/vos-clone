@@ -63,7 +63,7 @@ vos_fs_err_t vos_fs_ensure_layout(void) {
     }
 
     static const char *ROOT_DIRS[] = {
-        "/Apps", "/Python", "/Python/lib", "/Notes", "/Sheets", "/Draw", "/Images", "/Music", "/System"
+        "/Apps", "/C", "/Python", "/Python/lib", "/Notes", "/Sheets", "/Draw", "/Images", "/Music", "/System"
     };
     for (size_t i = 0; i < sizeof(ROOT_DIRS) / sizeof(ROOT_DIRS[0]); i++) {
         vos_fs_err_t err = vos_fs_mkdir(ROOT_DIRS[i]);

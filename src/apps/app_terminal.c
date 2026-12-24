@@ -1,4 +1,5 @@
 #include "apps/apps.h"
+#include "cc/vos_cc.h"
 #include "core/vos_fs.h"
 #include "core/vos_ftp.h"
 #include "core/vos_log.h"
@@ -164,6 +165,109 @@ static void term_resolve_path(const char *arg, char *out, size_t out_sz) {
     }
 }
 
+static void term_cc_out_cb(const char *s, void *ctx) {
+    (void)ctx;
+    term_puts(s);
+}
+
+static void term_run_c_args(const char *path, int argc, char **argv) {
+    term_ensure_init();
+    if (!path || !path[0]) return;
+    char hdr[96];
+    snprintf(hdr, sizeof(hdr), "\n# cc %.60s\n", path);
+    term_puts(hdr);
+    bool ok = false;
+    int rc = vos_cc_run_file(path, argc, argv, term_cc_out_cb, NULL, &ok);
+    if (ok) {
+        char done[48];
+        snprintf(done, sizeof(done), "\nCC = %d\n", rc);
+        term_puts(done);
+    }
+    wm_mark_dirty();
+}
+
+void app_terminal_run_c(const char *path) {
+    term_run_c_args(path, 0, NULL);
+}
+
+static void term_create_c_demos(void) {
+    if (!vos_fs_is_mounted()) {
+        term_puts("No SD card mounted.\n");
+        return;
+    }
+    (void)vos_fs_mkdir("/C");
+    const char *hello_c =
+        "#include <stdio.h>\n"
+        "#include <math.h>\n"
+        "#include <vos.h>\n"
+        "\n"
+        "int main() {\n"
+        "    int i;\n"
+        "    printf(\"Hello from Native C on V OS!\\n\");\n"
+        "    printf(\"Battery: %d%% | Wi-Fi: %s\\n\",\n"
+        "           vos_battery(), vos_wifi_ok() ? \"ON\" : \"OFF\");\n"
+        "    for (i = 1; i <= 5; i++) {\n"
+        "        float r = sqrtf((float)i);\n"
+        "        printf(\"  sqrt(%d) = %.3f\\n\", i, r);\n"
+        "    }\n"
+        "    vos_beep(1046, 40);\n"
+        "    return 0;\n"
+        "}\n";
+
+    const char *ui_c =
+        "#include <stdio.h>\n"
+        "#include <vos.h>\n"
+        "\n"
+        "int main() {\n"
+        "    int x = 60, y = 40, vx = 3, vy = 2;\n"
+        "    int count = 0;\n"
+        "    char buf[32];\n"
+        "    vos_ui_open(\"C UI Demo\", 220, 168);\n"
+        "    while (vos_ui_running()) {\n"
+        "        int w = vos_win_w();\n"
+        "        int h = vos_win_h();\n"
+        "        vos_clear(vos_rgb(16, 28, 44));\n"
+        "        vos_panel(6, 6, w - 12, h - 42, 1);\n"
+        "        x = x + vx; y = y + vy;\n"
+        "        if (x < 16 || x > w - 16) { vx = -vx; vos_beep(660, 10); }\n"
+        "        if (y < 16 || y > h - 46) { vy = -vy; vos_beep(520, 10); }\n"
+        "        vos_fill_circle(x, y, 8, VOS_CYAN);\n"
+        "        vos_circle(x, y, 8, VOS_WHITE);\n"
+        "        sprintf(buf, \"Clicks: %d\", count);\n"
+        "        vos_text(12, 12, buf, VOS_YELLOW);\n"
+        "        if (vos_button(6, h - 30, 62, 24, \"+1\")) {\n"
+        "            count++;\n"
+        "            vos_beep(880, 18);\n"
+        "        }\n"
+        "        if (vos_button(74, h - 30, 62, 24, \"Beep\")) {\n"
+        "            vos_beep(1320, 35);\n"
+        "        }\n"
+        "        if (vos_button(142, h - 30, 62, 24, \"Reset\")) {\n"
+        "            count = 0;\n"
+        "            vos_beep(440, 20);\n"
+        "        }\n"
+        "        vos_ui_present();\n"
+        "        vos_sleep(16);\n"
+        "    }\n"
+        "    vos_ui_close();\n"
+        "    return count;\n"
+        "}\n";
+
+    vos_file_t *f = NULL;
+    size_t w = 0;
+    if (vos_fs_open("/C/hello.c", VOS_FS_WRITE | VOS_FS_CREATE | VOS_FS_TRUNC, &f) == VOS_FS_OK) {
+        vos_fs_write(f, hello_c, strlen(hello_c), &w);
+        vos_fs_close(f);
+        term_puts("Wrote /C/hello.c\n");
+    }
+    if (vos_fs_open("/C/ui_demo.c", VOS_FS_WRITE | VOS_FS_CREATE | VOS_FS_TRUNC, &f) == VOS_FS_OK) {
+        vos_fs_write(f, ui_c, strlen(ui_c), &w);
+        vos_fs_close(f);
+        term_puts("Wrote /C/ui_demo.c\n");
+    }
+    term_puts("Run: cc hello.c  or  cc ui_demo.c\n");
+}
+
 void app_terminal_run_py(const char *path) {
     term_ensure_init();
     if (!path || !path[0]) return;
@@ -228,9 +332,45 @@ static void term_exec_shell(const char *line) {
     while (alen > 0 && isspace((unsigned char)arg[alen - 1])) arg[--alen] = '\0';
 
     if (strcmp(cmd, "help") == 0) {
-        term_puts("Commands: python run ls cd pwd cat\n");
-        term_puts("  edit mkdir rm demo date wifi ntp\n");
-        term_puts("  shot ftp log free open clear\n");
+        term_puts("Commands: cc ccdemo python run ls cd\n");
+        term_puts("  pwd cat edit mkdir rm demo date\n");
+        term_puts("  wifi ntp shot ftp log free open cls\n");
+    } else if (strcmp(cmd, "cc") == 0) {
+        if (!arg[0]) {
+            term_puts("Usage: cc <file.c> [args...] | ccdemo\n");
+            term_puts("Backend: ");
+            term_puts(vos_cc_backend_name());
+            term_puts("\n");
+        } else {
+            char arg_copy[128];
+            snprintf(arg_copy, sizeof(arg_copy), "%s", arg);
+            char *argv_cc[10];
+            int argc_cc = 0;
+            char *tok = arg_copy;
+            while (*tok && argc_cc < 9) {
+                while (*tok && isspace((unsigned char)*tok)) tok++;
+                if (!*tok) break;
+                argv_cc[argc_cc++] = tok;
+                while (*tok && !isspace((unsigned char)*tok)) tok++;
+                if (*tok) *tok++ = '\0';
+            }
+            argv_cc[argc_cc] = NULL;
+            if (argc_cc > 0) {
+                char p[VOS_FS_MAX_PATH];
+                term_resolve_path(argv_cc[0], p, sizeof(p));
+                vos_fs_stat_t st;
+                if (vos_fs_stat(p, &st) != VOS_FS_OK && argv_cc[0][0] != '/') {
+                    snprintf(p, sizeof(p), "/C/%.120s", argv_cc[0]);
+                    if (vos_fs_stat(p, &st) != VOS_FS_OK && strrchr(argv_cc[0], '.') == NULL) {
+                        snprintf(p, sizeof(p), "/C/%.116s.c", argv_cc[0]);
+                    }
+                }
+                argv_cc[0] = p;
+                term_run_c_args(p, argc_cc, argv_cc);
+            }
+        }
+    } else if (strcmp(cmd, "ccdemo") == 0) {
+        term_create_c_demos();
     } else if (strcmp(cmd, "python") == 0 || strcmp(cmd, "py") == 0) {
         if (arg[0]) {
             char p[VOS_FS_MAX_PATH];
@@ -281,7 +421,7 @@ static void term_exec_shell(const char *line) {
             while (vos_fs_readdir(d, &ent, &has) == VOS_FS_OK && has) {
                 char row[64];
                 if (ent.is_dir) {
-                    snprintf(row, sizeof(row), "[D] %s\n", ent.name);
+                    snprintf(row, sizeof(row), "[D] %.54s\n", ent.name);
                 } else {
                     snprintf(row, sizeof(row), "    %-22.22s %uB\n", ent.name, (unsigned)ent.size);
                 }

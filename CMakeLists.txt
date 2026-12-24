@@ -73,6 +73,19 @@ if(VOS_TARGET_TESTS)
     target_compile_definitions(vos_python_tests PRIVATE VOS_SIM=1 VOS_TESTS=1)
     target_compile_options(vos_python_tests PRIVATE -Wall -Wextra -O2)
     target_link_libraries(vos_python_tests PRIVATE m)
+
+    add_executable(vos_cc_tests
+        tests/test_cc.c
+        src/cc/vos_cc_rt.c
+        src/cc/vos_cc_sim.c
+        src/core/vos_fs_common.c
+        src/hal/sim_sdl2/hal_fs_sim.c
+    )
+    target_include_directories(vos_cc_tests PRIVATE src)
+    target_compile_definitions(vos_cc_tests PRIVATE VOS_SIM=1 VOS_TESTS=1)
+    target_compile_options(vos_cc_tests PRIVATE -Wall -Wextra -Werror -O2)
+    target_link_options(vos_cc_tests PRIVATE -rdynamic)
+    target_link_libraries(vos_cc_tests PRIVATE dl m)
 elseif(VOS_TARGET_SIM)
     project(vos_sim C)
     set(CMAKE_C_STANDARD 11)
@@ -116,6 +129,8 @@ elseif(VOS_TARGET_SIM)
         src/vscript/vscript_vm.c
         src/python/vos_py.c
         src/python/modvos.c
+        src/cc/vos_cc_rt.c
+        src/cc/vos_cc_sim.c
         ${VOS_MPY_SOURCES}
     )
 
@@ -129,7 +144,8 @@ elseif(VOS_TARGET_SIM)
 
     target_compile_definitions(vos_sim PRIVATE VOS_SIM=1)
     target_compile_options(vos_sim PRIVATE -Wall -Wextra -O2 ${SDL2_CFLAGS_OTHER})
-    target_link_libraries(vos_sim PRIVATE ${SDL2_LIBRARIES} m)
+    target_link_options(vos_sim PRIVATE -rdynamic)
+    target_link_libraries(vos_sim PRIVATE ${SDL2_LIBRARIES} dl m)
 else()
     # Default board: Pimoroni Pico Plus 2 W (RP2350B + 16MB Flash + 8MB PSRAM + CYW43439)
     if(NOT DEFINED PICO_BOARD)
@@ -191,15 +207,26 @@ else()
         src/vscript/vscript_vm.c
         src/python/vos_py.c
         src/python/modvos.c
+        src/cc/vos_cc_rt.c
+        src/cc/vos_cc_arm.c
+        src/cc/vos_cc_printf.S
+        third_party/pshell_cc/cc_peep.c
         ${VOS_MPY_SOURCES}
         third_party/fatfs/ff.c
         third_party/fatfs/ffunicode.c
+    )
+
+    set_source_files_properties(
+        src/cc/vos_cc_arm.c
+        third_party/pshell_cc/cc_peep.c
+        PROPERTIES COMPILE_OPTIONS "-w"
     )
 
     target_include_directories(vos_picocalc PRIVATE
         src
         src/python
         src/hal/picocalc
+        third_party/pshell_cc
         third_party/fatfs
         third_party/micropython_embed
         third_party/micropython_embed/port
